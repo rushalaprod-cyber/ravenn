@@ -178,6 +178,7 @@ namespace ui
             blue   = appearance.accent.darker (0.45f);
             green  = appearance.accent.interpolatedWith (juce::Colours::white, 0.25f);
         }
+        if (afterTheme) afterTheme();
     }
 
     static juce::File appearanceFile()

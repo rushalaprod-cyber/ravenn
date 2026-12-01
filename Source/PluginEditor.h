@@ -1,6 +1,13 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
+#include <eco_skin/eco_skin.h>
+
+#ifdef JucePlugin_VersionString
+ #define RAVENN_SKIN_VERSION JucePlugin_VersionString
+#else
+ #define RAVENN_SKIN_VERSION "dev"
+#endif
 
 namespace ui
 {
@@ -10,10 +17,15 @@ namespace ui
     void setLanguage (int lang);
     juce::String languageCode();
     juce::StringArray languageNames();
+    // Ecosysteme hub : police et taille du texte
+    inline juce::String fontFamily;   // vide = police systeme
+    inline float fontScale = 1.f;
     inline juce::Font font (float h, bool bold = false, float kerning = 0.f)
     {
-        return juce::Font (juce::FontOptions (juce::jmax (6.f, h), bold ? juce::Font::bold : juce::Font::plain)
-                               .withKerningFactor (kerning));
+        const auto size = juce::jmax (6.f, h * fontScale);
+        const int style = bold ? juce::Font::bold : juce::Font::plain;
+        auto opts = fontFamily.isEmpty() ? juce::FontOptions (size, style) : juce::FontOptions (fontFamily, size, style);
+        return juce::Font (opts.withKerningFactor (kerning));
     }
 
     // Palette sombre : noir, blanc, nuances de bleu (acier / glace / nuit)
@@ -47,6 +59,7 @@ namespace ui
     inline Appearance appearance;
     juce::StringArray themeNames();
     void applyTheme();                // applique appearance.theme / accent aux couleurs ui::
+    inline std::function<void()> afterTheme; // Ecosysteme : couleurs du hub, appliquees par-dessus le theme
     void loadAppearance();
     void saveAppearance();
 
@@ -578,6 +591,8 @@ private:
     void resetSection (const juce::String& panelTitle);
     void showAppearanceMenu();
     void applyAppearance();
+    void setupSkin();
+    eco::Skin skin { "ravenn", "ravenn", RAVENN_SKIN_VERSION }; // Ecosysteme hub : look + disposition
     int lastWidthMode = -1, lastMbLearn = -1;
 
     // ---- 2.0 : rack analogique 3 slots

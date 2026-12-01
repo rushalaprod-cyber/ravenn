@@ -25,6 +25,7 @@ else()
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
     FetchContent_MakeAvailable(JUCE)
 endif()
+juce_add_module(external/eco_skin) # Ecosysteme hub (look + disposition), copie de rushalaprod-cyber/ecosysteme
 
 # AAX (Pro Tools) : necessite le SDK AAX d'Avid (compte developpeur gratuit) et,
 # pour Pro Tools "normal", une signature PACE / iLok. Desactive par defaut.
@@ -82,6 +83,7 @@ target_link_libraries(ravenn
         ravennAssets
         juce::juce_audio_utils
         juce::juce_dsp
+        eco_skin
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
@@ -101,7 +103,7 @@ if(RAVENN_TESTS)
     endif()
     target_link_libraries(ravennTest PRIVATE
         ravennAssets
-        juce::juce_audio_utils juce::juce_dsp
+        juce::juce_audio_utils juce::juce_dsp eco_skin
         juce::juce_recommended_config_flags)
 endif()
 

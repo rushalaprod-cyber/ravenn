@@ -362,6 +362,8 @@ NeonKnob::NeonKnob (juce::AudioProcessorValueTreeState& s, const juce::String& i
                     juce::Colour c, const juce::String& tip)
     : title (t), colour (c)
 {
+    setComponentID (id);
+    setName (t);
     slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     slider.setColour (juce::Slider::rotarySliderFillColourId, c);
@@ -396,6 +398,8 @@ Segmented::Segmented (juce::AudioProcessorValueTreeState& s, const juce::String&
 {
     auto* prm = dynamic_cast<juce::AudioParameterChoice*> (s.getParameter (id));
     jassert (prm != nullptr);
+    setComponentID (id);
+    if (prm != nullptr) setName (prm->getName (40));
     if (labels.isEmpty()) labels = prm->choices;
 
     for (int i = 0; i < labels.size(); ++i)
@@ -431,6 +435,8 @@ void Segmented::resized()
 Pill::Pill (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& text,
             juce::Colour c, const juce::String& tip)
 {
+    setComponentID (id);
+    setName (text);
     button.setButtonText (text);
     button.setClickingTogglesState (true);
     button.setColour (juce::TextButton::buttonOnColourId, c);
@@ -517,6 +523,8 @@ void Scope::paint (juce::Graphics& g)
 //==============================================================================
 ChoiceBox::ChoiceBox (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& tip)
 {
+    setComponentID (id);
+    if (auto* prm = s.getParameter (id)) setName (prm->getName (40));
     if (auto* prm = dynamic_cast<juce::AudioParameterChoice*> (s.getParameter (id)))
         box.addItemList (prm->choices, 1);
     box.setTooltip (tip);
@@ -2799,11 +2807,16 @@ RavennEditor::RavennEditor (RavennProcessor& p)
         addChildComponent (b);
     }
 
+    setupSkin();
     setResizable (true, true);
     setResizeLimits (930, 660, 1860, 1320);
     if (auto* c = getConstrainer())
         c->setFixedAspectRatio ((double) baseW / (double) baseH);
-    setSize (juce::roundToInt (baseW * juce::jlimit (0.75f, 1.5f, ui::appearance.scale)), juce::roundToInt (baseH * juce::jlimit (0.75f, 1.5f, ui::appearance.scale)));
+    {
+        const auto ws = skin.windowSize (juce::roundToInt (baseW * juce::jlimit (0.75f, 1.5f, ui::appearance.scale)),
+                                         juce::roundToInt (baseH * juce::jlimit (0.75f, 1.5f, ui::appearance.scale)));
+        setSize (ws.getWidth(), ws.getHeight());
+    }
 
     setPage (0);
     refreshPresets();
@@ -2813,7 +2826,65 @@ RavennEditor::RavennEditor (RavennProcessor& p)
 
 RavennEditor::~RavennEditor()
 {
+    ui::afterTheme = nullptr;
     setLookAndFeel (nullptr);
+}
+
+//==============================================================================
+// Ecosysteme : le hub change les couleurs (par-dessus le theme choisi dans ravenn), la police,
+// la taille, et la position / visibilite / le nom de chaque controle.
+#define RAVENN_SKIN_COLOURS(X) \
+    X (bg, "Fond", "Fond") X (panel, "Panneaux", "Fond") X (edge, "Bords", "Fond") X (track, "Pistes des potards", "Fond") \
+    X (text, "Texte", "Texte") X (dim, "Texte secondaire", "Texte") \
+    X (violet, "Accent principal", "Accents") X (cyan, "Glace", "Accents") X (pink, "Acier", "Accents") \
+    X (red, "Blanc os", "Accents") X (amber, "Argent", "Accents") X (green, "Bleu clair", "Accents") X (blue, "Bleu nuit", "Accents")
+
+void RavennEditor::setupSkin()
+{
+    // couleurs d'origine = theme choisi dans ravenn, sans le hub
+    ui::afterTheme = nullptr;
+    ui::applyTheme();
+   #define RAVENN_ADD(n, label, group) skin.addColour (#n, juce::String::fromUTF8 (label), ui::n, juce::String::fromUTF8 (group));
+    RAVENN_SKIN_COLOURS (RAVENN_ADD)
+   #undef RAVENN_ADD
+    skin.addFont ("main", "Police");
+
+    ui::afterTheme = [this]
+    {
+       #define RAVENN_SET(n, label, group) if (skin.hasColour (#n)) ui::n = skin.colour (#n);
+        RAVENN_SKIN_COLOURS (RAVENN_SET)
+       #undef RAVENN_SET
+    };
+
+    auto tabName = [this] (int pg) { return juce::isPositiveAndBelow (pg, tabs.size()) ? tabs[pg]->getButtonText() : juce::String ("Page ") + juce::String (pg + 1); };
+    for (int i = 0; i < tabs.size(); ++i)
+        skin.registerControl (*tabs[i], "tab." + juce::String (i), {}, "Onglets");
+    int n = 0;
+    for (auto* b : { &prevBtn, &nextBtn, &saveBtn, &folderBtn, &importBtn, &abBtn, &copyBtn, &undoBtn, &redoBtn, &resetBtn, &presetNameBtn, &appearanceBtn })
+        skin.registerControl (*b, "header." + juce::String (n++), {}, juce::String::fromUTF8 ("En-tête"));
+    skin.registerControl (presetBox, "header.presets", "Presets", juce::String::fromUTF8 ("En-tête"), eco::canMove | eco::canHide);
+    skin.registerControl (meters, "meters", juce::String::fromUTF8 ("Vumètres"), "Affichage", eco::canMove | eco::canHide);
+    skin.registerControl (outFader, "outfader", "Fader de sortie", "Affichage", eco::canMove | eco::canHide);
+
+    std::map<juce::String, int> used;
+    for (auto& [c, pg] : pageOf)
+    {
+        auto key = c->getComponentID().isNotEmpty() ? c->getComponentID() : c->getName();
+        if (key.isEmpty()) key = "item";
+        key = key.retainCharacters ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-");
+        auto id = "p" + juce::String (pg) + "." + key;
+        if (const int k = used[id]++; k > 0) id << "-" << k;
+        const bool hasText = dynamic_cast<juce::Button*> (c) != nullptr || dynamic_cast<juce::Label*> (c) != nullptr;
+        skin.registerControl (*c, id, {}, tabName (pg), hasText ? eco::allFlags : (eco::canMove | eco::canHide));
+    }
+
+    skin.onChange = [this]
+    {
+        ui::fontFamily = skin.fontFamily();
+        ui::fontScale = skin.fontScale();
+        applyAppearance(); // theme -> couleurs du hub -> remappe les potards / boutons, relayout
+    };
+    skin.attach (*this);
 }
 
 void RavennEditor::place (juce::Component& c, int pg)
@@ -3655,6 +3726,7 @@ void RavennEditor::resized()
         juce::ignoreUnused (mpx);
     }
     background = {};
+    skin.applyLayout(); // Ecosysteme, toujours en dernier
 }
 
 //==============================================================================

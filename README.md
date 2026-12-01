@@ -3,6 +3,12 @@
 Interface en 5 pages : **CORE**, **TONE & SPACE**, **SATURATION & CHARACTER**, **LIMITER & OUTPUT**,
 **VOICE & REFERENCE**. Spectre, mesures et auto master restent toujours visibles.
 
+## Personnalisation (Écosystème)
+
+ravenn fait partie de l'**Écosystème** : depuis l'appli hub, change ses 13 couleurs (par-dessus le thème
+choisi dans ravenn), sa police et la taille du texte, et déplace, masque ou renomme chacun de ses contrôles,
+page par page. Les changements s'appliquent en direct. Module copié dans `external/eco_skin` (spec 1).
+
 ## Chaîne du signal
 
 1. **IN** (−15…+15 dB).
