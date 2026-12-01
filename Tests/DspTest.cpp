@@ -799,6 +799,17 @@ int main()
         std::printf ("%-22s S/M %.1f dB  %s\n", "Width 200 % sur mono", sm, check (sm > -16.0));
     }
 
+    // --- 2.1 : LIQUID ondule sans changer le niveau, et ne casse pas la mono
+    {
+        RavennProcessor a, b;
+        for (auto* q : { &a, &b }) setP (*q, "limOn", 0);
+        setP (b, "liquidOn", 1); setP (b, "liquid", 100.f);
+        const auto ra = run (a, 48000.0, 512, 0.3f, 5.0, true), rb = run (b, 48000.0, 512, 0.3f, 5.0, true);
+        const float d = diffDb (ra.out, rb.out);
+        std::printf ("Liquid 100 %%           change %.1f dB, niveau %+.1f LU  %s\n", d, rb.lufs - ra.lufs,
+                     check (rb.finite && d > -30.f && std::abs (rb.lufs - ra.lufs) < 1.5f));
+    }
+
     // --- 2.0.1 : SAFE GAIN : pousser les couleurs ne fait plus monter le niveau dans le clipper
     {
         RavennProcessor a, b;

@@ -583,6 +583,8 @@ private:
     // ---- 2.0 : rack analogique 3 slots
     ChoiceBox charType2b, charType3b;
     NeonKnob charAmt2k, charAmt3k;
+    Pill liquidOn;
+    NeonKnob liquidAmt;
     Pill safeGain;
 
     std::vector<Panel> panels;

@@ -250,6 +250,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
     choice ("widthMode", "Width Mode", { "GLOBAL", "3 BANDS" }, 0);
     choice ("punchMode", "Punch Mode", { "ALL", "KICK" }, 0);
     toggle ("safeGain", "Safe Gain", true);
+    toggle ("liquidOn", "Liquid", false);
+    pct ("liquid", "Liquid Amount", 100.f, 50.f);
     // 2.0 : rack analogique, 2 slots de plus en serie apres CHARACTER
     for (int s = 2; s <= 3; ++s)
     {
@@ -384,7 +386,7 @@ RavennProcessor::RavennProcessor()
     p.depth3dHi = get ("depth3dHi"); p.depth3dQ = get ("depth3dQ");
     p.glueOn = get ("glueOn"); p.glueThr = get ("glueThr"); p.glueRatio = get ("glueRatio"); p.glueAtt = get ("glueAtt");
     p.glueRel = get ("glueRel"); p.glueMakeup = get ("glueMakeup"); p.glueMix = get ("glueMix"); p.glueHpf = get ("glueHpf");
-    p.kick = get ("kick"); p.safeGain = get ("safeGain"); p.charType2 = get ("charType2"); p.charAmt2 = get ("charAmt2"); p.charType3 = get ("charType3"); p.charAmt3 = get ("charAmt3"); p.clipMSAmt = get ("clipMSAmt"); p.postClip = get ("postClip"); p.widthMode = get ("widthMode"); p.punchMode = get ("punchMode"); p.glueAuto = get ("glueAuto"); p.dsOn = get ("dsOn"); p.imgX1 = get ("imgX1"); p.imgX2 = get ("imgX2");
+    p.kick = get ("kick"); p.liquidOn = get ("liquidOn"); p.liquid = get ("liquid"); p.safeGain = get ("safeGain"); p.charType2 = get ("charType2"); p.charAmt2 = get ("charAmt2"); p.charType3 = get ("charType3"); p.charAmt3 = get ("charAmt3"); p.clipMSAmt = get ("clipMSAmt"); p.postClip = get ("postClip"); p.widthMode = get ("widthMode"); p.punchMode = get ("punchMode"); p.glueAuto = get ("glueAuto"); p.dsOn = get ("dsOn"); p.imgX1 = get ("imgX1"); p.imgX2 = get ("imgX2");
     p.mbSlope = get ("mbSlope"); p.satSlope = get ("satSlope"); p.clipSlope = get ("clipSlope"); p.imgSlope = get ("imgSlope");
     for (int i = 0; i < clipWavSize; ++i)
     {
@@ -495,6 +497,7 @@ void RavennProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     deEsser.prepare (sampleRate);
     dsLearner.prepare (sampleRate);
     kickFx.prepare (sampleRate);
+    liquidFx.prepare (sampleRate); liquidCur = 0;
     spectral.prepare (sampleRate);
     lastLowCut = lastHighCut = -1.f;
     mbInMs = mbOutMs = 0; mbAg = 1.0;
@@ -973,6 +976,22 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
         for (int c = 0; c < nch; ++c) ch[c][i] = (float) x[c];
     }
     rOtt.finish(); rPunch.finish(); rSpace.finish();
+
+    // ---------- 5'. LIQUID : bande qui fond (fondu sans clic a l'activation)
+    {
+        const double lt = p.liquidOn->load() > 0.5f ? p.liquid->load() * 0.01 : 0.0;
+        if (lt > 0.0 || liquidCur > 1e-4)
+        {
+            const double k = 1.0 - std::exp (-1.0 / (0.08 * baseRate));
+            for (int i = 0; i < n; ++i)
+            {
+                liquidCur += k * (lt - liquidCur);
+                double x[2] = { ch[0][i], nch > 1 ? (double) ch[1][i] : 0.0 };
+                liquidFx.process (x, nch, liquidCur);
+                for (int c = 0; c < nch; ++c) ch[c][i] = (float) x[c];
+            }
+        }
+    }
 
     // ---------- 5a. DE-ESSER
     const bool dsAuto = p.dsAuto->load() > 0.5f;

@@ -177,3 +177,78 @@ struct WidthPro
     }
 };
 } // namespace gdsp
+
+namespace gdsp
+{
+//==============================================================================
+// LIQUID : "bande qui fond". Deux voix de delai module par un LFO lent et aleatoire
+// (L et R en opposition), phaser doux a 4 passe-tout, filtre qui respire dans les aigus.
+// Melange a puissance constante : le niveau ne saute pas quand on monte LIQUID.
+struct LiquidFx
+{
+    static constexpr int maxDelay = 4096;
+    std::array<std::array<float, maxDelay>, 2> buf {};
+    int w = 0;
+    double fs = 48000, ph1 = 0, ph2 = 0.37, ph3 = 0.71, rnd = 0, rndT = 0, rndC = 0, rndAcc = 0;
+    std::array<std::array<double, 4>, 2> apz {};
+    std::array<Biquad, 2> breathe;
+    int coefCount = 0;
+    uint32_t seed = 12345u;
+    void prepare (double sampleRate)
+    {
+        fs = sampleRate;
+        for (auto& b : buf) b.fill (0.f);
+        for (auto& a : apz) a.fill (0.0);
+        for (auto& b : breathe) { b.lowpass (fs, 14000.0, 0.6); b.reset(); }
+        w = 0; rndC = 1.0 - std::exp (-1.0 / (0.25 * fs));
+    }
+    inline double frac (double v) { return v - std::floor (v); }
+    inline float readAt (int c, double d) const
+    {
+        double rp = (double) w - d;
+        while (rp < 0) rp += maxDelay;
+        const int i0 = (int) rp, i1 = (i0 + 1) % maxDelay;
+        const double f = rp - (double) i0;
+        return (float) (buf[(size_t) c][(size_t) (i0 % maxDelay)] * (1.0 - f) + buf[(size_t) c][(size_t) i1] * f);
+    }
+    inline void process (double* x, int nch, double amt) noexcept
+    {
+        if (amt <= 0.0) return;
+        // LFO : deux sinus lents + une derive aleatoire lissee (mouvement organique, jamais periodique)
+        ph1 = frac (ph1 + 0.21 / fs); ph2 = frac (ph2 + 0.53 / fs); ph3 = frac (ph3 + 0.09 / fs);
+        if (--coefCount <= 0)
+        {
+            coefCount = 64;
+            seed = seed * 1664525u + 1013904223u;
+            rndT = ((double) (seed >> 8) / 16777216.0) * 2.0 - 1.0;
+        }
+        rnd += rndC * (rndT - rnd);
+        const double l1 = std::sin (2.0 * pi * ph1), l2 = std::sin (2.0 * pi * ph2), l3 = std::sin (2.0 * pi * ph3);
+        const double mod = 0.55 * l1 + 0.25 * l2 + 0.35 * rnd;
+        const double baseMs = 7.0, depthMs = 1.0 + 3.5 * amt;
+        // phaser : frequence des passe-tout balayee lentement (300 Hz - 3 kHz)
+        const double pf = 300.0 * std::pow (10.0, 1.0 + l3);
+        const double t = std::tan (pi * std::min (pf, fs * 0.45) / fs), apc = (t - 1.0) / (t + 1.0);
+        if (coefCount == 64)
+            for (auto& b : breathe) b.lowpass (fs, 9000.0 + 6000.0 * (0.5 + 0.5 * l2) * (1.0 - 0.6 * amt), 0.6);
+        const double wet = 0.5 * amt, dryG = std::cos (wet * pi * 0.5), wetG = std::sin (wet * pi * 0.5) * 1.15;
+        for (int c = 0; c < nch; ++c)
+        {
+            buf[(size_t) c][(size_t) w] = (float) x[c];
+            const double m = c == 0 ? mod : -mod;
+            const double d = (baseMs + depthMs * m) * 0.001 * fs;
+            double y = readAt (c, std::clamp (d, 2.0, (double) maxDelay - 4.0));
+            for (int k = 0; k < 4; ++k)
+            {
+                auto& z = apz[(size_t) c][(size_t) k];
+                const double o = apc * y + z;
+                z = y - apc * o;
+                y = o;
+            }
+            y = breathe[(size_t) c].process (y);
+            x[c] = dryG * x[c] + wetG * y;
+        }
+        w = (w + 1) % maxDelay;
+    }
+};
+} // namespace gdsp

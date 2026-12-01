@@ -2436,6 +2436,8 @@ RavennEditor::RavennEditor (RavennProcessor& p)
       charType3b (p.apvts, "charType3", tr ("Slot 3 du rack analogique : une troisième machine en série (OFF = rien).")),
       charAmt2k (p.apvts, "charAmt2", "AMT 2", ui::amber, tr ("Quantité du slot 2.")),
       charAmt3k (p.apvts, "charAmt3", "AMT 3", ui::amber, tr ("Quantité du slot 3.")),
+      liquidOn (p.apvts, "liquidOn", "LIQUID", ui::cyan, tr ("LIQUID : le son fond comme une bande chaude. Délai modulé lent et organique (gauche et droite en sens opposé), phaser doux et aigus qui respirent. Le niveau reste constant.")),
+      liquidAmt (p.apvts, "liquid", "LIQUID", ui::cyan, tr ("Quantité de LIQUID : profondeur de l'ondulation et part d'effet.")),
       safeGain (p.apvts, "safeGain", "SAFE GAIN", ui::green, tr ("SAFE GAIN : les modules de couleur (TALON, BASS DEPTH, AIR, saturation, rack…) gardent leur caractère mais ne font plus monter le niveau dans le clipper. Ça évite que tout sature dès qu'on monte un réglage. Seuls IN et CLIPPER décident de la densité."))
 {
     setLookAndFeel (&lnf);
@@ -2490,7 +2492,7 @@ RavennEditor::RavennEditor (RavennProcessor& p)
     voiceView.specProc = &proc;
     place (clipMSAmt, 0); place (postClip, 0); place (punchMode, 0); place (widthMode, 7);
     for (auto* c : std::initializer_list<juce::Component*> { &charType2b, &charType3b, &charAmt2k, &charAmt3k }) place (*c, 2);
-    place (safeGain, 3);
+    place (safeGain, 3); place (liquidOn, 2); place (liquidAmt, 2);
     addAndMakeVisible (outFader);
     addAndMakeVisible (appearanceBtn);
     appearanceBtn.setButtonText (tr ("APPARENCE"));
@@ -3502,8 +3504,12 @@ void RavennEditor::resized()
     {
         auto a = inner ("FATTEN");
         a.removeFromBottom (px (46));
-        fatten.setBounds (a.removeFromTop (a.getHeight() * 58 / 100).reduced (px (2)));
-        fatColor.setBounds (a.reduced (px (14), px (4)));
+        const int fh = a.getHeight();
+        fatten.setBounds (a.removeFromTop (fh * 34 / 100).reduced (px (2)));
+        fatColor.setBounds (a.removeFromTop (fh * 24 / 100).reduced (px (16), px (2)));
+        a.removeFromTop (px (6));
+        liquidOn.setBounds (a.removeFromTop (px (28)).reduced (px (10), 0));
+        liquidAmt.setBounds (a.reduced (px (16), px (2)));
     }
     {
         // RACK : 3 machines en serie, chacune avec sa quantite

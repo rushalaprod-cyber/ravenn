@@ -194,11 +194,13 @@ private:
                            *specCut {}, *mbAuto {}, *dsAuto {},
                            *clipXLo {}, *clipXHi {}, *dsFreqHi {}, *voiceQ {}, *depth3dHi {}, *depth3dQ {},
                            *glueOn {}, *glueThr {}, *glueRatio {}, *glueAtt {}, *glueRel {}, *glueMakeup {}, *glueMix {}, *glueHpf {},
-                           *glueAuto {}, *kick {}, *clipMSAmt {}, *postClip {}, *safeGain {}, *charType2 {}, *charAmt2 {}, *charType3 {}, *charAmt3 {}, *widthMode {}, *punchMode {}, *dsOn {}, *imgX1 {}, *imgX2 {}, *mbSlope {}, *satSlope {}, *clipSlope {}, *imgSlope {};
+                           *glueAuto {}, *kick {}, *clipMSAmt {}, *postClip {}, *safeGain {}, *liquidOn {}, *liquid {}, *charType2 {}, *charAmt2 {}, *charType3 {}, *charAmt3 {}, *widthMode {}, *punchMode {}, *dsOn {}, *imgX1 {}, *imgX2 {}, *mbSlope {}, *satSlope {}, *clipSlope {}, *imgSlope {};
     } p;
     gdsp::MaskOpen maskOpen;
     gdsp::KickPresence kickFx;
     gdsp::BassDepth bassDepth;
+    gdsp::LiquidFx liquidFx;
+    double liquidCur = 0;
     double sgIn = 0, sgOut = 0, sgGain = 1.0, sgBlockIn = 0;   // SAFE GAIN
     gdsp::Decorrelator wingsDec, bandDec;
     gdsp::WidthPro widthPro;

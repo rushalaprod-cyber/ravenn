@@ -590,4 +590,13 @@ const Entry table[] = {
     "SAFE GAIN: os módulos de cor (TALON, BASS DEPTH, AIR, saturação, rack…) mantêm o caráter mas não aumentam mais o nível no clipper. Evita que tudo sature logo. Só IN e CLIPPER decidem a densidade.",
     "SAFE GAIN: los módulos de color (TALON, BASS DEPTH, AIR, saturación, rack…) mantienen su carácter pero ya no suben el nivel en el clipper. Evita que todo sature enseguida. Solo IN y CLIPPER deciden la densidad.",
     "SAFE GAIN: kleurmodules (TALON, BASS DEPTH, AIR, saturatie, rack…) houden hun karakter maar duwen het niveau niet meer de clipper in. Zo vervormt niet alles meteen. Alleen IN en CLIPPER bepalen de dichtheid." } },
+{ "LIQUID : le son fond comme une bande chaude. Délai modulé lent et organique (gauche et droite en sens opposé), phaser doux et aigus qui respirent. Le niveau reste constant.",
+  { "LIQUID: the sound melts like warm tape. Slow organic modulated delay (left and right in opposite directions), gentle phaser and breathing highs. The level stays constant.",
+    "LIQUID: der Klang schmilzt wie warmes Band. Langsames, organisch moduliertes Delay (links und rechts gegenläufig), sanfter Phaser und atmende Höhen. Der Pegel bleibt konstant.",
+    "LIQUID：温まったテープのように音が溶けます。ゆっくりで有機的なモジュレーション・ディレイ（左右逆方向）、柔らかいフェイザー、呼吸する高域。音量は一定。",
+    "LIQUID：声音像发热的磁带一样融化。缓慢而有机的调制延迟（左右反向）、柔和的移相和呼吸般的高频。音量保持不变。",
+    "LIQUID: o som derrete como fita quente. Delay modulado lento e orgânico (esquerda e direita em sentidos opostos), phaser suave e agudos que respiram. O nível fica constante.",
+    "LIQUID: el sonido se derrite como cinta caliente. Delay modulado lento y orgánico (izquierda y derecha en sentido opuesto), phaser suave y agudos que respiran. El nivel se mantiene.",
+    "LIQUID: het geluid smelt als warme tape. Langzame organische gemoduleerde delay (links en rechts tegengesteld), zachte phaser en ademende hoogte. Het niveau blijft gelijk." } },
+{ "Quantité de LIQUID : profondeur de l'ondulation et part d'effet.", { "LIQUID amount: wobble depth and effect share.", "LIQUID-Menge: Tiefe der Modulation und Effektanteil.", "LIQUIDの量：揺れの深さとエフェクトの割合。", "LIQUID 量：波动深度与效果比例。", "Quantidade de LIQUID: profundidade da ondulação e parte de efeito.", "Cantidad de LIQUID: profundidad de la ondulación y parte de efecto.", "Hoeveelheid LIQUID: diepte van de golving en effectaandeel." } },
 };
