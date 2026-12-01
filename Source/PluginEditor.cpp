@@ -2435,7 +2435,8 @@ RavennEditor::RavennEditor (RavennProcessor& p)
       charType2b (p.apvts, "charType2", tr ("Slot 2 du rack analogique : une deuxième machine en série après la première (OFF = rien).")),
       charType3b (p.apvts, "charType3", tr ("Slot 3 du rack analogique : une troisième machine en série (OFF = rien).")),
       charAmt2k (p.apvts, "charAmt2", "AMT 2", ui::amber, tr ("Quantité du slot 2.")),
-      charAmt3k (p.apvts, "charAmt3", "AMT 3", ui::amber, tr ("Quantité du slot 3."))
+      charAmt3k (p.apvts, "charAmt3", "AMT 3", ui::amber, tr ("Quantité du slot 3.")),
+      safeGain (p.apvts, "safeGain", "SAFE GAIN", ui::green, tr ("SAFE GAIN : les modules de couleur (TALON, BASS DEPTH, AIR, saturation, rack…) gardent leur caractère mais ne font plus monter le niveau dans le clipper. Ça évite que tout sature dès qu'on monte un réglage. Seuls IN et CLIPPER décident de la densité."))
 {
     setLookAndFeel (&lnf);
 
@@ -2489,6 +2490,7 @@ RavennEditor::RavennEditor (RavennProcessor& p)
     voiceView.specProc = &proc;
     place (clipMSAmt, 0); place (postClip, 0); place (punchMode, 0); place (widthMode, 7);
     for (auto* c : std::initializer_list<juce::Component*> { &charType2b, &charType3b, &charAmt2k, &charAmt3k }) place (*c, 2);
+    place (safeGain, 3);
     addAndMakeVisible (outFader);
     addAndMakeVisible (appearanceBtn);
     appearanceBtn.setButtonText (tr ("APPARENCE"));
@@ -3598,10 +3600,12 @@ void RavennEditor::resized()
         os.setBounds (a.removeFromBottom (px (28)));
         a.removeFromBottom (px (22));
         mix.setBounds (a.removeFromLeft (a.getWidth() / 2).reduced (px (6)));
-        a = a.withSizeKeepingCentre (a.getWidth(), px (80));
-        delta.setBounds (a.removeFromTop (px (36)).reduced (px (4), 0));
+        a = a.withSizeKeepingCentre (a.getWidth(), px (120));
+        delta.setBounds (a.removeFromTop (px (34)).reduced (px (4), 0));
         a.removeFromTop (px (8));
-        autoGain.setBounds (a.removeFromTop (px (36)).reduced (px (4), 0));
+        autoGain.setBounds (a.removeFromTop (px (34)).reduced (px (4), 0));
+        a.removeFromTop (px (8));
+        safeGain.setBounds (a.removeFromTop (px (34)).reduced (px (4), 0));
     }
 
     // ---- Ecran VHS (bas de la fenetre) et fenetres par-dessus

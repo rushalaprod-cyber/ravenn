@@ -738,7 +738,7 @@ int main()
 
     // --- 1.9 : BASS DEPTH 2 : renforce le grave sans s'emballer (pas de bosse resonante)
     {
-        RavennProcessor a, b; setP (b, "depth", 100.f);
+        RavennProcessor a, b; setP (b, "depth", 100.f); setP (a, "safeGain", 0); setP (b, "safeGain", 0);
         const auto ra = run (a, 48000.0, 512, 0.3f, 5.0), rb = run (b, 48000.0, 512, 0.3f, 5.0);
         const float d = rb.lufs - ra.lufs;
         std::printf ("Bass depth 100 %%       +%.1f LU, crete %.2f  %s\n", d, rb.peak, check (rb.finite && d > 0.2f && d < 4.f));
@@ -766,7 +766,7 @@ int main()
     // --- 2.0 : WIDTH 200 % elargit vraiment (correlation plus basse) et la somme mono ne bouge pas
     {
         RavennProcessor a, b; setP (b, "width", 200.f);
-        for (auto* q : { &a, &b }) { setP (*q, "limOn", 0); }
+        for (auto* q : { &a, &b }) { setP (*q, "limOn", 0); setP (*q, "safeGain", 0); }
         const auto ra = run (a, 48000.0, 512, 0.2f, 3.0, true), rb = run (b, 48000.0, 512, 0.2f, 3.0, true);
         auto corr = [] (const std::vector<float>& o)
         {
@@ -780,6 +780,32 @@ int main()
         const float monoDiff = diffDb (ma, mb);
         std::printf ("Width 200 %%           correlation %.2f -> %.2f, somme mono %.1f dB  %s\n", ca, cb, monoDiff,
                      check (cb < ca - 0.1 && monoDiff < -40.f));
+    }
+
+    // --- 2.0.1 : WIDTH 200 % sur une source MONO : vraie stereo (et somme mono intacte)
+    {
+        RavennProcessor p; setP (p, "width", 200.f); setP (p, "limOn", 0); setP (p, "safeGain", 0);
+        p.prepareToPlay (48000.0, 512);
+        juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer midi; Gen gen (48000.0);
+        double ss = 0, mm = 0;
+        for (int k = 0; k < 300; ++k)
+        {
+            gen.fill (buf, 512, 0.2f);
+            buf.copyFrom (1, 0, buf, 0, 0, 512);
+            p.processBlock (buf, midi);
+            if (k > 60) for (int i = 0; i < 512; ++i) { const double l = buf.getSample (0, i), r = buf.getSample (1, i); ss += (l - r) * (l - r); mm += (l + r) * (l + r); }
+        }
+        const double sm = 10.0 * std::log10 ((ss + 1e-20) / (mm + 1e-20));
+        std::printf ("%-22s S/M %.1f dB  %s\n", "Width 200 % sur mono", sm, check (sm > -16.0));
+    }
+
+    // --- 2.0.1 : SAFE GAIN : pousser les couleurs ne fait plus monter le niveau dans le clipper
+    {
+        RavennProcessor a, b;
+        for (auto* q : { &a, &b }) { setP (*q, "limOn", 0); setP (*q, "clip", 0); }
+        setP (b, "mouth", 100.f); setP (b, "depth", 100.f); setP (b, "air", 6.f); setP (b, "satDrive1", 12.f); setP (b, "satDrive2", 12.f);
+        const auto ra = run (a, 48000.0, 512, 0.3f, 5.0), rb = run (b, 48000.0, 512, 0.3f, 5.0);
+        std::printf ("Safe gain              couleurs a fond : %+.1f LU  %s\n", rb.lufs - ra.lufs, check (rb.lufs - ra.lufs < 1.5f));
     }
 
     // --- Gros bloc

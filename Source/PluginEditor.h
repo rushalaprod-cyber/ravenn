@@ -583,6 +583,7 @@ private:
     // ---- 2.0 : rack analogique 3 slots
     ChoiceBox charType2b, charType3b;
     NeonKnob charAmt2k, charAmt3k;
+    Pill safeGain;
 
     std::vector<Panel> panels;
     std::vector<std::pair<juce::Component*, int>> pageOf;

@@ -132,7 +132,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
     pct ("mix",      "Mix",          100.f, 100.f);
     toggle ("delta", "Delta",        false);
     toggle ("autoGain", "Auto Gain", false);
-    choice ("os",    "Oversampling", { "x1", "x2", "x4", "x8", "x16" }, 1);
+    choice ("os",    "Oversampling", { "x1", "x2", "x4", "x8", "x16" }, 2);
     toggle ("noLatency", "No Latency", false);
     choice ("amTarget", "Auto Master Target",
             { "0 LUFS (MAX)", "-4 EXTREME", "-7 LOUD", "-9 CLUB", "-11 SPOTIFY LOUD", "-14 STREAMING",
@@ -249,6 +249,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
     dB  ("postClip", "Post Clip", -12.f, 12.f, 0.f);
     choice ("widthMode", "Width Mode", { "GLOBAL", "3 BANDS" }, 0);
     choice ("punchMode", "Punch Mode", { "ALL", "KICK" }, 0);
+    toggle ("safeGain", "Safe Gain", true);
     // 2.0 : rack analogique, 2 slots de plus en serie apres CHARACTER
     for (int s = 2; s <= 3; ++s)
     {
@@ -383,7 +384,7 @@ RavennProcessor::RavennProcessor()
     p.depth3dHi = get ("depth3dHi"); p.depth3dQ = get ("depth3dQ");
     p.glueOn = get ("glueOn"); p.glueThr = get ("glueThr"); p.glueRatio = get ("glueRatio"); p.glueAtt = get ("glueAtt");
     p.glueRel = get ("glueRel"); p.glueMakeup = get ("glueMakeup"); p.glueMix = get ("glueMix"); p.glueHpf = get ("glueHpf");
-    p.kick = get ("kick"); p.charType2 = get ("charType2"); p.charAmt2 = get ("charAmt2"); p.charType3 = get ("charType3"); p.charAmt3 = get ("charAmt3"); p.clipMSAmt = get ("clipMSAmt"); p.postClip = get ("postClip"); p.widthMode = get ("widthMode"); p.punchMode = get ("punchMode"); p.glueAuto = get ("glueAuto"); p.dsOn = get ("dsOn"); p.imgX1 = get ("imgX1"); p.imgX2 = get ("imgX2");
+    p.kick = get ("kick"); p.safeGain = get ("safeGain"); p.charType2 = get ("charType2"); p.charAmt2 = get ("charAmt2"); p.charType3 = get ("charType3"); p.charAmt3 = get ("charAmt3"); p.clipMSAmt = get ("clipMSAmt"); p.postClip = get ("postClip"); p.widthMode = get ("widthMode"); p.punchMode = get ("punchMode"); p.glueAuto = get ("glueAuto"); p.dsOn = get ("dsOn"); p.imgX1 = get ("imgX1"); p.imgX2 = get ("imgX2");
     p.mbSlope = get ("mbSlope"); p.satSlope = get ("satSlope"); p.clipSlope = get ("clipSlope"); p.imgSlope = get ("imgSlope");
     for (int i = 0; i < clipWavSize; ++i)
     {
@@ -860,6 +861,13 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
         for (int c = 0; c < nch; ++c) ch[c][i] *= g;
     }
     rIn.finish();
+    // SAFE GAIN : niveau juste apres IN (reference)
+    {
+        double e = 0;
+        // on mesure le centre (L+R) : la largeur ne doit pas etre "compensee"
+        for (int i = 0; i < n; ++i) { const double m = nch > 1 ? 0.5 * ((double) ch[0][i] + ch[1][i]) : (double) ch[0][i]; e += m * m; }
+        sgBlockIn = e / (double) juce::jmax (1, n);
+    }
 
     // ---------- 2. EQ Pre + EQ de reference
     for (int c = 0; c < nch; ++c)
@@ -1120,6 +1128,11 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
     double grPre = 0, grPost = 0;
     const double msAmt = juce::jlimit (0.0, 1.0, p.clipMSAmt->load() > 0.f ? p.clipMSAmt->load() * 0.01 : (clipMS ? 1.0 : 0.0));
     const double postG = std::pow (10.0, p.postClip->load() / 20.0);
+    // SAFE GAIN : les etages de couleur ne doivent pas pousser le clipper (attenuation seulement)
+    const bool safeOn = p.safeGain->load() > 0.5f;
+    const double sgTarget = (safeOn && sgOut > 1e-10 && sgIn > 1e-10) ? juce::jlimit (0.25, 1.0, std::sqrt (sgIn / sgOut)) : 1.0;
+    const double sgStep = (sgTarget - sgGain) / (double) juce::jmax (1, on);
+    double sgAcc = 0;
     // waveform du clipper : tranches de ~2,7 ms au taux sur-echantillonne
     const int wavSlice = juce::jmax (1, (int) (0.0027 * osRate));
     auto wav = [this] (double pre, double post) noexcept
@@ -1217,6 +1230,11 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
         // FRESH AIR
         if (airOn) freshAir.process (x, nch, am1, ah);
 
+        // SAFE GAIN : mesure (avant correction) puis correction
+        sgGain += sgStep;
+        { const double m = nch > 1 ? 0.5 * (x[0] + x[1]) : x[0]; sgAcc += m * m; }
+        for (int c = 0; c < nch; ++c) x[c] *= sgGain;
+
         // CLIPPER facon ASH : MID-SIDE en % (0 = stereo L/R, 100 = centre et cotes clippes
         // separement), KNEE, puis POST-CLIP
         if (msAmt > 0.0 && nch == 2 && clipBand == 0)
@@ -1269,6 +1287,15 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
     }
     rMouth.finish(); rMask.finish(); rDepth.finish(); rAnalog.finish(); rClip.finish(); rBody.finish();
     maskLiftDb.store (mask > 0.0 ? (float) maskOpen.lastLiftDb : 0.f);
+    {
+        // moyennes lissees (~300 ms) de l'energie avant / apres les etages de couleur
+        const double outE = sgAcc / (double) juce::jmax (1, on);
+        const double al = 1.0 - std::exp (-(double) n / (0.3 * baseRate));
+        sgIn += al * (sgBlockIn - sgIn);
+        sgOut += al * (outE - sgOut);
+        sgGain = sgTarget;
+        safeGainDb.store ((float) (20.0 * std::log10 (sgGain)));
+    }
     maskGuard.store (mask > 0.0 && maskOpen.lastGuard > 0.5);
     rAirM.finish(); rAirH.finish(); rChar.finish(); rSatMix.finish(); rFat.finish();
     for (auto& r : rSat) r.finish();

@@ -113,31 +113,36 @@ namespace gdsp
 // L = M + S + k*D, R = M - S - k*D  ->  L + R = 2M.
 struct Decorrelator
 {
-    std::array<Biquad, 5> ap;
-    Biquad hp;           // pas de decorrelation dans le grave (le grave reste au centre)
+    // 2.0.1 : ETALEMENT SPECTRAL (panoramique dependant de la frequence, d'apres Gerzon).
+    // Au lieu de dephaser (ce qui donnait de la "phasiness" et une image qui reste au centre),
+    // on repartit l'energie : une bande sur deux part un peu a gauche, la suivante un peu a
+    // droite. Filtres passe-bande alternes de signe -> gain qui ondule avec la frequence, sans
+    // ecart de phase notable entre L et R. Ajoute au Side : L = M(1 + kH), R = M(1 - kH),
+    // donc la somme mono L + R = 2M reste exacte.
+    static constexpr int nb = 10;
+    std::array<Biquad, nb> bp;
+    std::array<double, nb> sign {};
     double fs = 0;
     void prepare (double sampleRate, double fromHz)
     {
         fs = sampleRate;
-        static constexpr double f[5] = { 420.0, 980.0, 2300.0, 5200.0, 11000.0 };
-        for (int i = 0; i < 5; ++i) allpass (ap[(size_t) i], fs, f[i], 0.6);
-        hp.highpass (fs, fromHz, 0.6);
+        const double f0 = std::max (300.0, fromHz);
+        for (int i = 0; i < nb; ++i)
+        {
+            const double f = f0 * std::pow (1.55, (double) i);
+            if (f < fs * 0.45) bp[(size_t) i].bandpass (fs, f, 1.25); else bp[(size_t) i].set (0, 0, 0, 1, 0, 0);
+            sign[(size_t) i] = (i & 1) ? -1.0 : 1.0;
+        }
         reset();
     }
-    static void allpass (Biquad& b, double fs, double f, double q)
-    {
-        const double w = 2 * pi * Biquad::clampF (fs, f) / fs, c = std::cos (w), al = std::sin (w) / (2 * q);
-        b.set (1 - al, -2 * c, 1 + al, 1 + al, -2 * c, 1 - al);
-    }
-    void reset() noexcept { for (auto& b : ap) b.reset(); hp.reset(); }
+    void reset() noexcept { for (auto& b : bp) b.reset(); }
     inline double process (double m) noexcept
     {
-        double x = hp.process (m);
-        for (auto& b : ap) x = b.process (x);
-        return x;
+        double y = 0;
+        for (int i = 0; i < nb; ++i) y += sign[(size_t) i] * bp[(size_t) i].process (m);
+        return 1.6 * y;
     }
 };
-
 //==============================================================================
 // WIDTH 2 : largeur percue, pas seulement un gain de Side.
 //  > 100 % : gain de Side modere + copie decorrelee du Mid (au-dessus de ~350 Hz)

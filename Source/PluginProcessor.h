@@ -59,7 +59,7 @@ public:
     std::array<std::atomic<float>, 2> dynGain;      // gain actuel des bandes dynamiques (dB)
     std::atomic<float> mbAutoDb { 0.f }, dsGrAcc { 0.f }, longTermLufs { -100.f };
     std::atomic<float> glueGrAcc { 0.f }, clipActivity { 0.f }, dsThrNow { -30.f }, dsFreqNow { 6500.f };
-    std::atomic<float> maskLiftDb { 0.f }, glueAutoDb { 0.f };
+    std::atomic<float> maskLiftDb { 0.f }, glueAutoDb { 0.f }, safeGainDb { 0.f };
     std::atomic<bool> maskGuard { false };
     // Waveform du clipper : une tranche par ~2,7 ms (crete avant / apres clip, gain du clipper inclus)
     static constexpr int clipWavSize = 1024;
@@ -194,11 +194,12 @@ private:
                            *specCut {}, *mbAuto {}, *dsAuto {},
                            *clipXLo {}, *clipXHi {}, *dsFreqHi {}, *voiceQ {}, *depth3dHi {}, *depth3dQ {},
                            *glueOn {}, *glueThr {}, *glueRatio {}, *glueAtt {}, *glueRel {}, *glueMakeup {}, *glueMix {}, *glueHpf {},
-                           *glueAuto {}, *kick {}, *clipMSAmt {}, *postClip {}, *charType2 {}, *charAmt2 {}, *charType3 {}, *charAmt3 {}, *widthMode {}, *punchMode {}, *dsOn {}, *imgX1 {}, *imgX2 {}, *mbSlope {}, *satSlope {}, *clipSlope {}, *imgSlope {};
+                           *glueAuto {}, *kick {}, *clipMSAmt {}, *postClip {}, *safeGain {}, *charType2 {}, *charAmt2 {}, *charType3 {}, *charAmt3 {}, *widthMode {}, *punchMode {}, *dsOn {}, *imgX1 {}, *imgX2 {}, *mbSlope {}, *satSlope {}, *clipSlope {}, *imgSlope {};
     } p;
     gdsp::MaskOpen maskOpen;
     gdsp::KickPresence kickFx;
     gdsp::BassDepth bassDepth;
+    double sgIn = 0, sgOut = 0, sgGain = 1.0, sgBlockIn = 0;   // SAFE GAIN
     gdsp::Decorrelator wingsDec, bandDec;
     gdsp::WidthPro widthPro;
     gdsp::Character character2, character3;
