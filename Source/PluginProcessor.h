@@ -200,6 +200,7 @@ private:
     gdsp::KickPresence kickFx;
     gdsp::BassDepth bassDepth;
     gdsp::LiquidFx liquidFx;
+    std::atomic<int> pendingLatency { -1 };
     double liquidCur = 0;
     double sgIn = 0, sgOut = 0, sgGain = 1.0, sgBlockIn = 0;   // SAFE GAIN
     gdsp::Decorrelator wingsDec, bandDec;

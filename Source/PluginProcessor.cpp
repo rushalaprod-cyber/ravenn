@@ -538,6 +538,7 @@ void RavennProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     const int look = p.limOn->load() > 0.5f && ! noLat ? gdsp::Limiter::latencyFor (sampleRate, p.limLook->load()) : 0;
     updateLatency (osIdx, look, ! noLat && p.charWow->load() > 0.f,
                    ! noLat && (p.stabilize->load() > 0.f || p.specRes->load() > 0.f));
+    setLatencySamples (pendingLatency.load());   // prepareToPlay : l'hote attend la latence ici
 }
 
 void RavennProcessor::updateLatency (int osIdx, int lookSamples, bool wowOn, bool specOn)
@@ -558,7 +559,9 @@ void RavennProcessor::updateLatency (int osIdx, int lookSamples, bool wowOn, boo
                   + (specOn ? gdsp::SpectralEngine::latencyFor (baseRate) : 0);
     dryDelay.reset();
     dryDelay.setDelay ((float) lat);
-    if (lat != getLatencySamples()) setLatencySamples (lat);
+    // la latence est annoncee a l'hote depuis le thread de l'interface (linkTick) ou prepareToPlay :
+    // jamais depuis le thread audio (certains hotes, dont FL Studio, n'aiment pas ca)
+    pendingLatency.store (lat);
 }
 
 void RavennProcessor::resetFilters()
@@ -595,6 +598,8 @@ void RavennProcessor::resetFilters()
     kickFx.reset();
     for (auto& f : lowCutF) f.reset();
     for (auto& f : highCutF) f.reset();
+    bassDepth.reset(); wingsDec.reset(); bandDec.reset(); widthPro.reset();
+    character2.reset(); character3.reset(); dsLearner.reset();
     dynEq.reset();
     voiceFocus.reset();
 }
@@ -2251,6 +2256,7 @@ void RavennProcessor::startDeEssLearn()
 
 void RavennProcessor::linkTick()
 {
+    if (const int lat = pendingLatency.load(); lat >= 0 && lat != getLatencySamples()) setLatencySamples (lat);
     // AUTO IN : resultat de la mesure -> potard IN (hors historique d'undo, le LINK ne reagit pas)
     if (aiState.load() == 2)
     {
