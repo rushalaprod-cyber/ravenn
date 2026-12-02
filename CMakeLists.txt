@@ -6,7 +6,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
 endif()
 
-project(ravenn VERSION 2.1.1)
+project(ravenn VERSION 2.4.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -56,7 +56,7 @@ juce_add_plugin(ravenn
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 # Images de l'interface (corbeau du tatouage, cover)
-juce_add_binary_data(ravennAssets SOURCES assets/raven.png assets/cover.jpg)
+juce_add_binary_data(ravennAssets SOURCES assets/raven.png assets/cover.jpg assets/marble_black.jpg assets/marble_white.jpg assets/concrete.jpg assets/aldine.otf)
 
 set(RAVENN_SOURCES
     Source/PluginProcessor.cpp
@@ -64,7 +64,10 @@ set(RAVENN_SOURCES
     Source/PresetManager.cpp
     Source/Lang.cpp
     Source/Views18.cpp
-    Source/Views20.cpp)
+    Source/Views20.cpp
+    Source/Views21.cpp
+    Source/Views22.cpp
+    Source/ProMbView.cpp)
 
 target_sources(ravenn PRIVATE ${RAVENN_SOURCES})
 

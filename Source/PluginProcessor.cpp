@@ -111,9 +111,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
             })));
     };
     dB  ("in",       "In",           -15.f, 15.f, 0.f);
-    pct ("mouth",    "Mouth",        100.f, 0.f);
-    pct ("mask",     "Mask",         100.f, 0.f);
-    choice ("maskBand", "Mask Band", { "MID", "HI MID", "HIGH", "FULL" }, 0);
+    pct ("talon",    "Mouth",        100.f, 0.f);
+    pct ("wings",     "Mask",         100.f, 0.f);
+    choice ("wingsBand", "Mask Band", { "MID", "HI MID", "HIGH", "FULL" }, 0);
     dB  ("clip",     "Clipper",      -15.f, 15.f, 0.f);
     toggle ("link",  "Link",         false);
     dB  ("out",      "Out",          -15.f, 15.f, 0.f);
@@ -252,6 +252,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
     toggle ("safeGain", "Safe Gain", true);
     toggle ("liquidOn", "Liquid", false);
     pct ("liquid", "Liquid Amount", 100.f, 50.f);
+    // 2.2 : INTENSITY, macro de l'ecran d'accueil. 50 = neutre (anciens presets inchanges).
+    pct ("intensity", "Intensity", 100.f, 0.f);    // 2.3b : couche bonus, 0 = neutre
+    pct ("glueAmt", "Glue Amount", 100.f, 0.f);    // 2.3b : glue de l accueil (0 = rien)
+    choice ("limChar", "Limiter Character", { "clean", "punchy", "warm", "clip", "loud" }, 0);   // 2.3b : auto limit
     // 2.0 : rack analogique, 2 slots de plus en serie apres CHARACTER
     for (int s = 2; s <= 3; ++s)
     {
@@ -324,6 +328,41 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
                          AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withLabel ("dB")));
     }
 
+    // 2.3 : multibande a bandes libres (8 bandes, facon Pro-MB). Remplace l'ancien 4 bandes + EQ dynamique
+    // (leurs parametres restent pour relire les anciens presets, convertis au chargement).
+    for (int b = 1; b <= pmb::maxBands; ++b)
+    {
+        const String n (b), N = "PMB" + n + " ";
+        auto I = [&] (const char* base) { return String (base) + n; };
+        auto M = [&] (const char* what) { return N + what; };
+        toggle (I ("pmbOn").toRawUTF8(),    M ("On").toRawUTF8(), false);
+        hz     (I ("pmbFreq").toRawUTF8(),  M ("Freq").toRawUTF8(), 20.f, 20000.f, 1000.f, pmb::defaultFreq[b - 1]);
+        {
+            NormalisableRange<float> r (0.2f, 5.f, 0.01f);
+            r.setSkewForCentre (1.5f);
+            v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { I ("pmbWidth"), 1 }, M ("Width"), r, 1.5f,
+                             AudioParameterFloatAttributes().withStringFromValueFunction ([] (float x, int) { return String (x, 2) + " oct"; })));
+        }
+        v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { I ("pmbThr"), 1 }, M ("Threshold"),
+                         NormalisableRange<float> (-60.f, 0.f, 0.1f), -24.f,
+                         AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withLabel ("dB")));
+        {
+            NormalisableRange<float> r (1.f, 20.f, 0.01f);
+            r.setSkewForCentre (4.f);
+            v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { I ("pmbRatio"), 1 }, M ("Ratio"), r, 3.f,
+                             AudioParameterFloatAttributes().withStringFromValueFunction ([] (float x, int) { return String (x, x < 10.f ? 1 : 0) + ":1"; })));
+        }
+        dB     (I ("pmbRange").toRawUTF8(), M ("Range").toRawUTF8(), 0.f, 30.f, 12.f);
+        choice (I ("pmbMode").toRawUTF8(),  M ("Mode").toRawUTF8(), { "compress", "expand", "boost", "lift" }, 0);
+        choice (I ("pmbStereo").toRawUTF8(), M ("Stereo").toRawUTF8(), { "stereo", "mid", "side", "left", "right" }, 0);
+        ms     (I ("pmbAtt").toRawUTF8(),   M ("Attack").toRawUTF8(), 0.1f, 300.f, 15.f, 10.f);
+        ms     (I ("pmbRel").toRawUTF8(),   M ("Release").toRawUTF8(), 10.f, 2000.f, 150.f, 150.f);
+        dB     (I ("pmbKnee").toRawUTF8(),  M ("Knee").toRawUTF8(), 0.f, 24.f, 6.f);
+        dB     (I ("pmbGain").toRawUTF8(),  M ("Gain").toRawUTF8(), -12.f, 12.f, 0.f);
+        toggle (I ("pmbSolo").toRawUTF8(),  M ("Solo").toRawUTF8(), false);
+        toggle (I ("pmbByp").toRawUTF8(),   M ("Bypass").toRawUTF8(), false);
+    }
+
     return { v.begin(), v.end() };
 }
 
@@ -337,8 +376,8 @@ RavennProcessor::RavennProcessor()
       presets (apvts)
 {
     auto get = [this] (const char* id) { return apvts.getRawParameterValue (id); };
-    p.in = get ("in");             p.mouth = get ("mouth");         p.mask = get ("mask");
-    p.maskBand = get ("maskBand"); p.depth = get ("depth");         p.analog = get ("analog");
+    p.in = get ("in");             p.mouth = get ("talon");         p.mask = get ("wings");
+    p.maskBand = get ("wingsBand"); p.depth = get ("depth");         p.analog = get ("analog");
     p.clip = get ("clip");         p.clipShape = get ("clipShape"); p.clipBand = get ("clipBand");
     p.link = get ("link");         p.out = get ("out");
     p.tilt = get ("tilt");         p.lowShelf = get ("lowShelf");   p.air = get ("air");  p.eqPos = get ("eqPos");
@@ -387,6 +426,16 @@ RavennProcessor::RavennProcessor()
     p.glueOn = get ("glueOn"); p.glueThr = get ("glueThr"); p.glueRatio = get ("glueRatio"); p.glueAtt = get ("glueAtt");
     p.glueRel = get ("glueRel"); p.glueMakeup = get ("glueMakeup"); p.glueMix = get ("glueMix"); p.glueHpf = get ("glueHpf");
     p.kick = get ("kick"); p.liquidOn = get ("liquidOn"); p.liquid = get ("liquid"); p.safeGain = get ("safeGain"); p.charType2 = get ("charType2"); p.charAmt2 = get ("charAmt2"); p.charType3 = get ("charType3"); p.charAmt3 = get ("charAmt3"); p.clipMSAmt = get ("clipMSAmt"); p.postClip = get ("postClip"); p.widthMode = get ("widthMode"); p.punchMode = get ("punchMode"); p.glueAuto = get ("glueAuto"); p.dsOn = get ("dsOn"); p.imgX1 = get ("imgX1"); p.imgX2 = get ("imgX2");
+    p.intensity = get ("intensity"); p.glueAmt = get ("glueAmt");
+    for (int b = 0; b < pmb::maxBands; ++b)
+    {
+        const juce::String n (b + 1);
+        auto g2 = [&] (const char* base) { return apvts.getRawParameterValue (juce::String (base) + n); };
+        pp.on[(size_t) b] = g2 ("pmbOn"); pp.freq[(size_t) b] = g2 ("pmbFreq"); pp.width[(size_t) b] = g2 ("pmbWidth");
+        pp.thr[(size_t) b] = g2 ("pmbThr"); pp.ratio[(size_t) b] = g2 ("pmbRatio"); pp.range[(size_t) b] = g2 ("pmbRange");
+        pp.mode[(size_t) b] = g2 ("pmbMode"); pp.stereo[(size_t) b] = g2 ("pmbStereo"); pp.att[(size_t) b] = g2 ("pmbAtt"); pp.rel[(size_t) b] = g2 ("pmbRel");
+        pp.knee[(size_t) b] = g2 ("pmbKnee"); pp.gain[(size_t) b] = g2 ("pmbGain"); pp.solo[(size_t) b] = g2 ("pmbSolo"); pp.byp[(size_t) b] = g2 ("pmbByp");
+    }
     p.mbSlope = get ("mbSlope"); p.satSlope = get ("satSlope"); p.clipSlope = get ("clipSlope"); p.imgSlope = get ("imgSlope");
     for (int i = 0; i < clipWavSize; ++i)
     {
@@ -487,6 +536,8 @@ void RavennProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         r->snap();
     stabilizer.prepare (sampleRate);
     mbComp.prepare (sampleRate);
+    pmbEngine.prepare (sampleRate);
+    spread.prepare (sampleRate);
     glue.prepare (sampleRate);
     for (auto* w : { &mbWIn, &mbWOut })
     {
@@ -536,6 +587,7 @@ void RavennProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     const bool noLat = p.noLatency->load() > 0.5f;
     const int osIdx = noLat ? 0 : juce::jlimit (0, 4, (int) p.os->load());
     const int look = p.limOn->load() > 0.5f && ! noLat ? gdsp::Limiter::latencyFor (sampleRate, p.limLook->load()) : 0;
+    currentNoLat = noLat;   // 2.3b : la latence de la stereo spectrale suit le mode des l ouverture
     updateLatency (osIdx, look, ! noLat && p.charWow->load() > 0.f,
                    ! noLat && (p.stabilize->load() > 0.f || p.specRes->load() > 0.f));
     setLatencySamples (pendingLatency.load());   // prepareToPlay : l'hote attend la latence ici
@@ -556,7 +608,8 @@ void RavennProcessor::updateLatency (int osIdx, int lookSamples, bool wowOn, boo
 
     const int lat = (int) std::lround (oversamplers[(size_t) osIdx]->getLatencyInSamples())
                   + lookSamples + (wowOn ? gdsp::Wow::baseSamples (baseRate) : 0)
-                  + (specOn ? gdsp::SpectralEngine::latencyFor (baseRate) : 0);
+                  + (specOn ? gdsp::SpectralEngine::latencyFor (baseRate) : 0)
+                  + (currentNoLat ? 0 : gdsp::Spread::latency());   // 2.3b : stereo spectrale
     dryDelay.reset();
     dryDelay.setDelay ((float) lat);
     // la latence est annoncee a l'hote depuis le thread de l'interface (linkTick) ou prepareToPlay :
@@ -592,6 +645,8 @@ void RavennProcessor::resetFilters()
     imager.reset();
     stabilizer.reset();
     mbComp.reset();
+    pmbEngine.reset();
+    spread.reset();
     glue.reset();
     deEsser.reset();
     maskOpen.reset();
@@ -682,8 +737,11 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
     const double wowAmt = p.charWow->load() * 0.01;
     const bool wowOn = ! noLatency && wowAmt > 0.0;
     const bool specOn = ! noLatency && (p.stabilize->load() > 0.f || p.specRes->load() > 0.f);
-    if (osIdx != currentOs || lookS != currentLook || wowOn != currentWow || specOn != currentSpec)
+    if (osIdx != currentOs || lookS != currentLook || wowOn != currentWow || specOn != currentSpec || noLatency != currentNoLat)
+    {
+        currentNoLat = noLatency;
         updateLatency (osIdx, lookS, wowOn, specOn);
+    }
     softK = 1.0 - 0.9 * p.clipKnee->load() * 0.01;
     const double osRate = baseRate * (double) (1 << currentOs);
 
@@ -692,10 +750,22 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
     const int clipBand  = juce::jlimit (0, 3, (int) p.clipBand->load());
     const bool clipMS = p.clipMS->load() > 0.5f;
     const int eqPos     = juce::jlimit (0, 1, (int) p.eqPos->load());
-    const double mouth = p.mouth->load() * 0.01, mask = p.mask->load() * 0.01;
+    // INTENSITY : 0..100, 50 = neutre ; multiplie couleur + dynamique (x0 a x2, plafonne a 100 %)
+    // 2.3b : INTENSITY = couche bonus pure (0 = aucun effet, tes reglages restent tels quels).
+    // Lissee (~80 ms) : plus de petits clics quand on la monte vite.
+    {
+        const double target = juce::jlimit (0.0, 1.0, p.intensity->load() / 100.0);
+        const double a = 1.0 - std::exp (-(double) n / (0.08 * baseRate));
+        intenSm += a * (target - intenSm);
+    }
+    auto inten = [] (double v) { return juce::jlimit (0.0, 1.0, v); };
+    // 2.3 : au-dessus de 50, une couche "4D" propre a INTENSITY (meme si les reglages sont a 0) :
+    // impact (kick), grave riche (bass depth), profondeur (3D), mordant (talon)
+    const double i4 = intenSm;
+    const double mouth = juce::jmin (1.0, inten (p.mouth->load() * 0.01) + 0.18 * i4), mask = inten (p.mask->load() * 0.01);
     // 1.9 : ANALOG est devenu un modele de CHARACTER (l'ancien potard reste compatible)
     const bool charIsAnalog = (int) p.charType->load() == 7;
-    const double depth = p.depth->load() * 0.01;
+    const double depth = juce::jmin (1.0, inten (p.depth->load() * 0.01) + 0.30 * i4);
     const int ct2 = juce::jlimit (0, 8, (int) p.charType2->load()), ct3 = juce::jlimit (0, 8, (int) p.charType3->load());
     const double analog = std::max ({ (double) p.analog->load(), charIsAnalog ? (double) p.charAmt->load() : 0.0,
                                       ct2 == 8 ? (double) p.charAmt2->load() : 0.0, ct3 == 8 ? (double) p.charAmt3->load() : 0.0 }) * 0.01;
@@ -708,16 +778,16 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
     const double body = p.body->load() > 0.5f ? 1.0 : 0.0;
     // PUNCH : ALL = attaques de tout, KICK = seulement le kick (Kick Presence)
     const bool punchKick = p.punchMode->load() > 0.5f;
-    const double punch = punchKick ? 0.0 : p.punch->load() * 0.01, ott = p.ott->load() * 0.01;
+    const double punch = punchKick ? 0.0 : inten (p.punch->load() * 0.01), ott = inten (p.ott->load() * 0.01);
     const double ottBand[3] = { p.ottLow->load() * 0.01, p.ottMid->load() * 0.01, p.ottHigh->load() * 0.01 };
-    const double d3 = p.depth3d->load() * 0.01, spaceAmt = p.space->load() * 0.01;
+    const double d3 = juce::jmin (1.0, p.depth3d->load() * 0.01 + 0.30 * i4), spaceAmt = p.space->load() * 0.01;
     // AIR : le shelf de l'EQ et l'excitation HIGH AIR ne font plus qu'un
     const double airM = p.airMid->load() * 0.01, airH = juce::jmax ((double) p.airHigh->load(), p.air->load() / 6.0 * 60.0) * 0.01;
     const int charType = juce::jlimit (0, 6, (int) p.charType->load());
     const double charAmt = charIsAnalog ? 0.0 : p.charAmt->load() * 0.01, charNoise = p.charNoise->load() * 0.01;
     const double scDepth = p.scDepth->load() * 0.01, refMatch = p.refMatch->load() * 0.01;
     const double satMix = p.satMix->load() * 0.01;
-    const double fatAmt = p.fatten->load() * 0.01, stabAmt = p.stabilize->load() * 0.01;
+    const double fatAmt = inten (p.fatten->load() * 0.01), stabAmt = p.stabilize->load() * 0.01;
     // VOICE : la presence positive pilote aussi le demasquage (ancien VOICE FOCUS)
     const double focusAmt = juce::jlimit (0.0, 1.0, p.voiceFocus->load() * 0.01 + juce::jmax (0.f, p.voice->load()) / 6.0 * 0.7);
     const double imgW[3] = { p.imgLow->load() * 0.01, p.imgMid->load() * 0.01, p.imgHigh->load() * 0.01 };
@@ -935,9 +1005,14 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
     rWidth.set (width, n); r3d.set (d3, n); rFocus.set (focusAmt, n);
     const bool voiceOn = std::abs (p.voice->load()) > 0.01f;
     const double vFreq = p.voiceFreq->load();
+    // 2.3b : dose de stereo spectrale : WINGS (moyenne du bloc precedent), WIDTH, 3D ; lissee ~60 ms
+    if (wingsSpreadN > 0) { wingsSpread = wingsSpreadAcc / (double) wingsSpreadN; wingsSpreadAcc = 0.0; wingsSpreadN = 0; }
+    else wingsSpread = 0.0;
+    const double spreadA = 1.0 - std::exp (-1.0 / (0.06 * baseRate));
     for (int i = 0; i < n; ++i)
     {
         const double wd = rWidth.next(), dd = r3d.next(), fo = rFocus.next();
+        double spreadTarget = 0.0;
         if (nch == 2)
         {
             double M = (ch[0][i] + ch[1][i]) * 0.5;
@@ -946,24 +1021,33 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
             {
                 if (imgOn) S = imager.process (S, imgW);
                 const double ex = 0.5 * (juce::jmax (0.0, imgW[1] - 1.0) + juce::jmax (0.0, imgW[2] - 1.0));
-                if (ex > 0.0) S += 0.62 * ex * bandDec.process (M);
+                spreadTarget += 0.62 * ex;
             }
-            else widthPro.process (M, S, wd);
+            else { widthPro.process (M, S, wd); spreadTarget += 1.25 * juce::jmax (0.0, wd - 1.0); }
             const double hp = sideHP.process (S);
             if (monoBass) S = hp;
             if (voiceOn) M = voicePeak.process (M);
             if (fo > 0.0) voiceFocus.process (M, S, fo, vFreq);
-            if (dd > 0.0) depth3d.process (M, S, dd);
+            spreadTarget += 0.75 * dd + wingsSpread;   // 3D DEPTH et WINGS : meme stereo spectrale
+            if (! currentNoLat)
+            {
+                spreadSm += spreadA * (juce::jlimit (0.0, 1.3, spreadTarget) - spreadSm);
+                spread.process (M, S, spreadSm);
+            }
             ch[0][i] = (float) (M + S);
             ch[1][i] = (float) (M - S);
         }
-        else if (voiceOn) ch[0][i] = (float) voicePeak.process (ch[0][i]);
+        else
+        {
+            if (voiceOn) ch[0][i] = (float) voicePeak.process (ch[0][i]);
+            if (! currentNoLat) { double m0 = ch[0][i], s0 = 0.0; spread.process (m0, s0, 0.0); ch[0][i] = (float) m0; }
+        }
     }
     rWidth.finish(); r3d.finish(); rFocus.finish();
 
     // ---------- 5. OTT, PUNCH, SPACE (avant la saturation : le clipper rattrape tout)
     rOtt.set (ott, n); rPunch.set (punch, n); rSpace.set (spaceAmt, n);
-    const double kickAmt = juce::jmax ((double) p.kick->load(), punchKick ? (double) p.punch->load() : 0.0) * 0.01;
+    const double kickAmt = juce::jmin (1.0, juce::jmax ((double) p.kick->load(), punchKick ? (double) p.punch->load() : 0.0) * 0.01 + 0.35 * i4);
     for (int i = 0; i < n; ++i)
     {
         double x[2] = { ch[0][i], nch > 1 ? (double) ch[1][i] : 0.0 };
@@ -1052,41 +1136,47 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
     }
 
     // ---------- 5b. MULTIBANDE 4 bandes + EQ DYNAMIQUE
+    // ---------- 5b. MULTIBANDE A BANDES LIBRES (2.3, facon Pro-MB)
     if (p.mbOn->load() > 0.5f)
     {
-        gdsp::MultibandComp::Settings ms;
-        for (int k = 0; k < 4; ++k)
+        for (int b = 0; b < pmb::maxBands; ++b)
         {
-            ms.thr[k] = p.mbThr[k]->load(); ms.ratio[k] = p.mbRatio[k]->load();
-            ms.att[k] = p.mbAtt[k]->load(); ms.rel[k] = p.mbRel[k]->load(); ms.gain[k] = p.mbGain[k]->load();
-            ms.solo[k] = p.mbSolo[k]->load() > 0.5f; ms.byp[k] = p.mbByp[k]->load() > 0.5f;
+            auto& s = pmbEngine.set[(size_t) b];
+            const size_t i = (size_t) b;
+            s.on = pp.on[i]->load() > 0.5f; s.solo = pp.solo[i]->load() > 0.5f; s.byp = pp.byp[i]->load() > 0.5f;
+            s.mode = juce::jlimit (0, 3, (int) pp.mode[i]->load()); s.stereo = juce::jlimit (0, 4, (int) pp.stereo[i]->load());
+            s.freq = pp.freq[i]->load(); s.width = pp.width[i]->load(); s.thr = pp.thr[i]->load(); s.ratio = pp.ratio[i]->load();
+            s.range = pp.range[i]->load(); s.att = pp.att[i]->load(); s.rel = pp.rel[i]->load(); s.knee = pp.knee[i]->load(); s.gain = pp.gain[i]->load();
         }
-        ms.knee = p.mbKnee->load(); ms.mix = p.mbMix->load() * 0.01;
-        mbComp.setXover (p.mbX[0]->load(), p.mbX[1]->load(), p.mbX[2]->load(), juce::jlimit (0, 2, (int) p.mbSlope->load()));
-        mbComp.setTimes (ms);
-        mbComp.grMin.fill (0);
+        pmbEngine.update();
+        const double mbMixAmt = p.mbMix->load() * 0.01;
         const bool mbAuto = p.mbAuto->load() > 0.5f;
         const double sA = 1.0 - std::exp (-1.0 / (0.8 * baseRate)), gA = 1.0 - std::exp (-1.0 / (0.3 * baseRate));
         for (int i = 0; i < n; ++i)
         {
             double x[2] = { ch[0][i], nch > 1 ? (double) ch[1][i] : 0.0 };
-            // AUTO GAIN : on compare un niveau pondere comme l'oreille (graves attenues, haut-medium
-            // accentue). Avant, un RMS brut : comprimer les graves faisait tout remonter beaucoup trop fort.
+            const double dry[2] = { x[0], x[1] };
+            // AUTO GAIN : niveau pondere comme l'oreille, avant / apres
             const double mIn = 0.5 * (x[0] + (nch > 1 ? x[1] : x[0]));
             const double wIn = mbWIn[1].process (mbWIn[0].process (mIn));
-            mbComp.process (x, nch, ms);
+            pmbEngine.process (x, nch);
+            for (int c = 0; c < nch; ++c) x[c] = dry[c] + mbMixAmt * (x[c] - dry[c]);
             const double mOut = 0.5 * (x[0] + (nch > 1 ? x[1] : x[0]));
             const double wOut = mbWOut[1].process (mbWOut[0].process (mOut));
             mbInMs += sA * (wIn * wIn - mbInMs); mbOutMs += sA * (wOut * wOut - mbOutMs);
-            // on ne rend que 80 % de l'ecart, limite a +/- 6 dB : jamais plus fort qu'a l'entree
             const double tg = (mbAuto && mbInMs > 1e-9 && mbOutMs > 1e-9)
                                 ? juce::jlimit (0.5, 2.0, std::pow (mbInMs / mbOutMs, 0.4)) : 1.0;
             mbAg += gA * (tg - mbAg);
             for (int c = 0; c < nch; ++c) ch[c][i] = (float) (x[c] * mbAg);
         }
         mbAutoDb.store ((float) (20.0 * std::log10 (mbAg)));
-        for (int k = 0; k < 4; ++k) updateMin (mbGrAcc[(size_t) k], (float) mbComp.grMin[(size_t) k]);
+        for (int b = 0; b < pmb::maxBands; ++b)
+        {
+            const float g = (float) pmbEngine.bands[(size_t) b].grMin, cur = pmbGrAcc[(size_t) b].load();
+            if (std::abs (g) > std::abs (cur)) pmbGrAcc[(size_t) b].store (g);   // extreme signe (baisse ou montee)
+        }
     }
+    if (false)   // 2.3 : EQ dynamique remplace par les bandes libres (converties au chargement)
     {
         double fq[2], q[2], th[2], rg[2];
         bool any = false;
@@ -1106,14 +1196,18 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
     }
 
     // ---------- 5c. GLUE (compresseur de bus)
-    if (p.glueOn->load() > 0.5f)
+    // 2.3b : le GLUE de l accueil (quantite 0..100 %) et la couche INTENSITY l activent aussi
+    const bool glueOnP = p.glueOn->load() > 0.5f;
+    const double glueAmt = p.glueAmt->load() * 0.01;
+    if (glueOnP || glueAmt > 0.001 || intenSm > 0.02)
     {
         static constexpr double ratios[4] = { 1.5, 2.0, 4.0, 10.0 };
         const int rel = juce::jlimit (0, 4, (int) p.glueRel->load());
         glue.configure (juce::jlimit (0, 3, (int) p.glueHpf->load()), juce::jlimit (0, 5, (int) p.glueAtt->load()), rel);
-        const double thr = p.glueThr->load(), ratio = ratios[juce::jlimit (0, 3, (int) p.glueRatio->load())];
-        const double mk = p.glueMakeup->load(), gm = p.glueMix->load() * 0.01;
-        const bool glueAutoOn = p.glueAuto->load() > 0.5f;
+        const double thr = (glueOnP ? (double) p.glueThr->load() : 0.0) - 30.0 * glueAmt - 10.0 * intenSm;
+        const double ratio = glueOnP ? ratios[juce::jlimit (0, 3, (int) p.glueRatio->load())] : 2.0;
+        const double mk = glueOnP ? (double) p.glueMakeup->load() : 0.0, gm = glueOnP ? p.glueMix->load() * 0.01 : 1.0;
+        const bool glueAutoOn = glueOnP ? p.glueAuto->load() > 0.5f : true;
         double grm = 0;
         for (int i = 0; i < n; ++i)
         {
@@ -1203,8 +1297,11 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
                 // WINGS : ouverture du Side + copie decorrelee du centre de la bande (vraie largeur,
                 // s'annule en mono), dosee par le demasquage et la place restante sous la garde mono
                 const double open = maskOpen.process (b, M, ma);
-                const double dk = ma * (0.25 + 0.45 * maskOpen.lastDensity) * maskOpen.lastRoom * maskOpen.lastPresence;
-                S = rest + open + dk * wingsDec.process (maskOpen.lastMb);
+                // 2.3 : la vraie largeur existe aussi sur une source mono (avant : rien si le Side etait absent)
+                const double dk = ma * (0.30 + 0.45 * maskOpen.lastDensity) * maskOpen.lastRoom * (0.5 + 0.5 * maskOpen.lastPresence);
+                // 2.3b : la vraie largeur passe par la stereo spectrale (volume, pas de phase) : on transmet la dose
+                wingsSpreadAcc += dk; ++wingsSpreadN;
+                S = rest + open;
             }
             else S = rest + b;
             M = applyDepth (M, de);
@@ -1449,6 +1546,7 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
         float pk = 0.f;
         for (int i = 0; i < n; ++i) pk = std::max (pk, std::abs (ch[c][i]));
         updateMax (outPeakAcc, pk);
+        updateMax (orbPeakAcc, pk);   // 2.2 : l'orbe de l'accueil a son propre compteur
     }
 
     loudness.process (ch, nch, n);
@@ -1933,7 +2031,7 @@ void RavennProcessor::applyAutoMaster()
 
     set ("body", 0.f); set ("punch", punch);
     set ("lowShelf", lowShelf); set ("air", air); set ("tilt", tilt);
-    set ("depth", depth); set ("mouth", mouth); set ("mask", mask); set ("maskBand", (float) maskBand); set ("charType", 7.f); set ("charAmt", 15.f);
+    set ("depth", depth); set ("talon", mouth); set ("wings", mask); set ("wingsBand", (float) maskBand); set ("charType", 7.f); set ("charAmt", 15.f);
     set ("width", width); set ("monoBass", monoBass ? 1.f : 0.f); set ("monoFreq", 120.f);
     set ("depth3d", d3); set ("depth3dFreq", 1500.f);
     set ("refMatch", useRef ? 100.f : 0.f);
@@ -1944,12 +2042,33 @@ void RavennProcessor::applyAutoMaster()
     for (int b = 0; b < 4; ++b)
     {
         const juce::String n (b + 1);
-        v.push_back ({ "mbThr" + n, mbThr[b] }); v.push_back ({ "mbRatio" + n, mbRatio[b] });
+        static constexpr float fq[4] = { 55.f, 390.f, 2450.f, 11000.f }, wd[4] = { 2.9f, 2.7f, 2.6f, 1.7f };
+        static constexpr float at[4] = { 30.f, 15.f, 8.f, 5.f }, rl[4] = { 200.f, 120.f, 90.f, 70.f };
+        v.push_back ({ "pmbOn" + n, mbOn ? 1.f : 0.f }); v.push_back ({ "pmbFreq" + n, fq[b] }); v.push_back ({ "pmbWidth" + n, wd[b] });
+        v.push_back ({ "pmbThr" + n, mbThr[b] }); v.push_back ({ "pmbRatio" + n, mbRatio[b] }); v.push_back ({ "pmbRange" + n, 12.f });
+        v.push_back ({ "pmbAtt" + n, at[b] }); v.push_back ({ "pmbRel" + n, rl[b] }); v.push_back ({ "pmbMode" + n, 0.f });
     }
     set ("clipShape", 1.f); set ("clipKnee", loud ? 30.f : 45.f);
     if (p.noLatency->load() < 0.5f) set ("os", 2.f);
     set ("limOn", 1.f); set ("limStyle", (float) limStyle); set ("limTP", 1.f);
     juce::ignoreUnused (streaming);
+    // 2.3b : caractere du limiteur choisi selon la cible et la dynamique (memes reglages que AUTO LIMIT)
+    {
+        struct LC { int style; float att, rel, look, linkT, linkR, soft; };
+        static constexpr LC lc[5] = { { 0, 1.0f, 110.f, 2.0f, 85.f, 60.f, 0.f }, { 1, 2.5f, 60.f, 1.0f, 50.f, 50.f, 10.f },
+                                      { 10, 1.5f, 160.f, 1.5f, 75.f, 65.f, 20.f }, { 4, 0.3f, 30.f, 0.5f, 60.f, 40.f, 60.f },
+                                      { 5, 0.8f, 45.f, 1.5f, 60.f, 50.f, 35.f } };
+        const int ch = loud ? (plr < 8.0 ? 4 : 1) : (amTargetLufs <= -13.f ? 0 : 1);
+        const auto& t = lc[ch];
+        const float relScale = (float) juce::jlimit (0.7, 1.6, 1.0 + (plr - 9.0) / 10.0);
+        set ("limChar", (float) ch); set ("limStyle", (float) t.style); set ("limAttack", t.att);
+        set ("limRelease", juce::jlimit (1.f, 1000.f, t.rel * relScale)); set ("limLook", t.look);
+        set ("limLinkT", t.linkT); set ("limLinkR", t.linkR); set ("limSoft", t.soft);
+        // cohesion : un peu de glue ; trap / hip-hop : un peu de presence de kick
+        set ("glueAmt", loud ? 20.f : 12.f);
+        if (bestCurve == 5) set ("kick", 25.f);
+        notes.add ("limiter " + juce::String (ch == 0 ? "clean" : ch == 1 ? "punchy" : ch == 4 ? "loud" : "warm"));
+    }
     set ("limCeil", (float) ceilDb); set ("limGain", limGainV);
     set ("in", in); set ("clip", clip);
 
@@ -2147,7 +2266,7 @@ void RavennProcessor::applyAutoStem()
             set ("clip", cl (3 * k, 0, 8));
             set ("satDrive1", cl (4 * k, 0, 12)); set ("satStyle1", 1);
             set ("ott", electro ? 30 * k : 12 * k);
-            set ("mouth", cl (15 * k, 0, 40)); set ("lowCut", 30); set ("monoBass", 1); set ("monoFreq", 120);
+            set ("talon", cl (15 * k, 0, 40)); set ("lowCut", 30); set ("monoBass", 1); set ("monoFreq", 120);
             set ("airHigh", airRel < -14 ? cl (25 * k, 0, 50) : 10); set ("imgHigh", 110);
             break;
         case stemBass:
@@ -2156,7 +2275,7 @@ void RavennProcessor::applyAutoStem()
             set ("depth", cl ((rap ? 35 : 20) * k, 0, 70));
             set ("satDrive1", cl (5 * k, 0, 14)); set ("satStyle1", 1);
             set ("satDrive2", cl (4 * k, 0, 12)); set ("satStyle2", 2);   // harmoniques audibles sur petites enceintes
-            set ("mbOn", 1); set ("mbAuto", 1); set ("mbThr1", -20); set ("mbRatio1", cl (3 * k, 1.5, 6));
+            set ("mbOn", 1); set ("mbAuto", 1); set ("pmbOn1", 1); set ("pmbFreq1", 60); set ("pmbWidth1", 2.5f); set ("pmbThr1", -20); set ("pmbRatio1", cl (3 * k, 1.5, 6));
             set ("clip", cl (2 * k, 0, 6)); set ("lowCut", 25); set ("analog", 20);
             break;
         case stemLeadVox:
@@ -2279,11 +2398,16 @@ void RavennProcessor::linkTick()
             const double rms = mbLearner.rmsDb (k), pk = mbLearner.peakDb (k);
             const double crest = juce::jlimit (3.0, 18.0, pk - rms);
             const float thr = (float) juce::jlimit (-60.0, 0.0, rms + juce::jmin (6.0, crest * 0.35) + 1.0);
-            setTreeValue ("mbThr" + n, thr, &undo);
-            setTreeValue ("mbRatio" + n, ratio[k], &undo);
-            setTreeValue ("mbAtt" + n, att[k], &undo);
-            setTreeValue ("mbRel" + n, rel[k], &undo);
-            setTreeValue ("mbGain" + n, 0.f, &undo);
+            const double e[5] = { 20.0, p.mbX[0]->load(), p.mbX[1]->load(), p.mbX[2]->load(), 20000.0 };
+            setTreeValue ("pmbOn" + n, 1.f, &undo);
+            setTreeValue ("pmbFreq" + n, (float) std::sqrt (e[k] * e[k + 1]), &undo);
+            setTreeValue ("pmbWidth" + n, (float) juce::jlimit (0.5, 5.0, std::log2 (e[k + 1] / e[k])), &undo);
+            setTreeValue ("pmbThr" + n, thr, &undo);
+            setTreeValue ("pmbRatio" + n, ratio[k], &undo);
+            setTreeValue ("pmbAtt" + n, att[k], &undo);
+            setTreeValue ("pmbRel" + n, rel[k], &undo);
+            setTreeValue ("pmbGain" + n, 0.f, &undo);
+            setTreeValue ("pmbMode" + n, 0.f, &undo);
         }
         setTreeValue ("mbOn", 1.f, &undo);
         setTreeValue ("mbAuto", 1.f, &undo);
@@ -2380,6 +2504,7 @@ void RavennProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     state.setProperty ("preset", presets.getCurrent(), nullptr);
+    state.setProperty ("iv2", 1, nullptr);   // 2.3b : INTENSITY au nouveau format (couche bonus)
     juce::StringArray g;
     for (auto& v : matchGains) g.add (juce::String (v.load(), 2));
     state.setProperty ("matchEq", g.joinIntoString (","), nullptr);
@@ -2397,7 +2522,9 @@ void RavennProcessor::setStateInformation (const void* data, int sizeInBytes)
             // un etat sauvegarde = le plugin a deja ete regle : pas d'AUTO IN
             autoInPending = false;
             if (aiState.load() == 1) aiState.store (0);
-            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+            auto tree = juce::ValueTree::fromXml (*xml);
+            withNeutralIntensity (tree);   // etat d avant 2.2 : INTENSITY neutre (50)
+            apvts.replaceState (tree);
             const auto name = apvts.state.getProperty ("preset").toString();
             if (name.isNotEmpty()) presets.setCurrentName (name);
 
@@ -2420,4 +2547,38 @@ juce::AudioProcessorEditor* RavennProcessor::createEditor()
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new RavennProcessor();
+}
+
+//==============================================================================
+// 2.3b : AUTO LIMIT. Choisit style, attaque, release, lookahead, liens et soft clip selon le
+// caractere voulu (clean, punchy, warm, clip, loud) ; la release suit la dynamique mesuree (PLR).
+// Une seule etape d'undo. Ne touche ni au gain ni au plafond (c'est le role de l'auto master).
+void RavennProcessor::autoLimit()
+{
+    struct L { int style; float att, rel, look, linkT, linkR, soft; };
+    static constexpr L table[5] = {
+        { 0,  1.0f, 110.f, 2.0f, 85.f, 60.f,  0.f },   // clean : transparent, transitoires preservees
+        { 1,  2.5f,  60.f, 1.0f, 50.f, 50.f, 10.f },   // punchy : attaque lente, le kick passe
+        { 10, 1.5f, 160.f, 1.5f, 75.f, 65.f, 20.f },   // warm : harmoniques douces, release longue
+        { 4,  0.3f,  30.f, 0.5f, 60.f, 40.f, 60.f },   // clip : agressif, soft clip marque
+        { 5,  0.8f,  45.f, 1.5f, 60.f, 50.f, 35.f } }; // loud : moderne, dense
+    const int c = juce::jlimit (0, 4, (int) apvts.getRawParameterValue ("limChar")->load());
+    const auto& t = table[c];
+    // PLR (crete vraie - loudness court terme) : musique tres dynamique -> release plus longue
+    const float tp = truePeakDb.load(), st = loudness.shortTerm.load();
+    const float plr = (tp > -99.f && st > -99.f) ? tp - st : 9.f;
+    const float relScale = juce::jlimit (0.7f, 1.6f, 1.f + (plr - 9.f) / 10.f);
+    changesBefore = apvts.copyState();
+    undo.beginNewTransaction ("Auto limit");
+    setTreeValue ("limOn", 1.f, &undo);
+    setTreeValue ("limStyle", (float) t.style, &undo);
+    setTreeValue ("limAttack", t.att, &undo);
+    setTreeValue ("limRelease", juce::jlimit (1.f, 1000.f, t.rel * relScale), &undo);
+    setTreeValue ("limLook", t.look, &undo);
+    setTreeValue ("limLinkT", t.linkT, &undo);
+    setTreeValue ("limLinkR", t.linkR, &undo);
+    setTreeValue ("limSoft", t.soft, &undo);
+    setTreeValue ("limTP", 1.f, &undo);
+    undo.beginNewTransaction();
+    changesAfter = apvts.copyState();
 }

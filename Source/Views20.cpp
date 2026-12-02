@@ -5,8 +5,18 @@
 
 namespace ui
 {
+    // 2.3 : plusieurs ravenn ouverts : chaque fenetre s inscrit ; on utilise la derniere encore ouverte
+    // (avant : fermer le 2e ravenn remettait le pointeur a nul et le 1er perdait police et textures)
+    static std::vector<RavennLookAndFeel*>& lnfs() { static std::vector<RavennLookAndFeel*> v; return v; }
     static RavennLookAndFeel* activeLnf = nullptr;
-    void setActiveLnf (RavennLookAndFeel* l) { activeLnf = l; }
+    void setActiveLnf (RavennLookAndFeel* l) { lnfs().push_back (l); activeLnf = l; }
+    void releaseLnf (RavennLookAndFeel* l)
+    {
+        auto& v = lnfs();
+        v.erase (std::remove (v.begin(), v.end(), l), v.end());
+        activeLnf = v.empty() ? nullptr : v.back();
+    }
+    juce::Typeface::Ptr aldineTypeface() { return activeLnf != nullptr ? activeLnf->aldine : nullptr; }
 
     static float hash01 (uint32_t x)
     {

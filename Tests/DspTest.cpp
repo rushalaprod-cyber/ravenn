@@ -85,16 +85,16 @@ int main()
         { "Clip +12 No Latency",  { { "clip", 12 }, { "noLatency", 1 } }, true },
         { "Clip bande Low +12",   { { "clip", 12 }, { "clipBand", 1 } }, true },
         { "Clip bande High +12",  { { "clip", 12 }, { "clipBand", 3 } }, true },
-        { "Mouth 100",            { { "mouth", 100 } }, true },
-        { "Mask 100 FULL",        { { "mask", 100 }, { "maskBand", 3 } }, true },
-        { "Tout a fond",          { { "in", 15 }, { "mouth", 100 }, { "mask", 100 }, { "depth", 100 }, { "analog", 100 },
+        { "Mouth 100",            { { "talon", 100 } }, true },
+        { "Mask 100 FULL",        { { "wings", 100 }, { "wingsBand", 3 } }, true },
+        { "Tout a fond",          { { "in", 15 }, { "talon", 100 }, { "wings", 100 }, { "depth", 100 }, { "analog", 100 },
                                     { "clip", 15 }, { "tilt", 6 }, { "lowShelf", 6 }, { "air", 6 }, { "eqPos", 1 },
                                     { "width", 200 }, { "monoBass", 1 }, { "os", 3 } }, true },
         { "Auto Gain + clip",     { { "clip", 10 }, { "autoGain", 1 } }, false },
         { "OTT 100 temps 0",      { { "ott", 100 }, { "ottTime", 0 } }, true },
         { "OTT 100 temps 100",    { { "ott", 100 }, { "ottTime", 100 } }, true },
         { "Punch 100",            { { "punch", 100 }, { "in", 6 } }, true },
-        { "OTT+Punch+tout",       { { "ott", 100 }, { "punch", 100 }, { "in", 15 }, { "mouth", 100 }, { "mask", 100 },
+        { "OTT+Punch+tout",       { { "ott", 100 }, { "punch", 100 }, { "in", 15 }, { "talon", 100 }, { "wings", 100 },
                                     { "clip", 15 }, { "os", 4 } }, true },
         { "Sat 3 bandes 24 dB",   { { "satDrive1", 24 }, { "satDrive2", 24 }, { "satDrive3", 24 }, { "satStyle2", 5 }, { "satStyle3", 6 } }, true },
         { "Caractere tape+wow",   { { "charAmt", 100 }, { "charWow", 100 }, { "charType", 0 } }, true },
@@ -115,7 +115,7 @@ int main()
         { "Clip M/S + knee 100",  { { "clip", 12 }, { "clipMS", 1 }, { "clipShape", 1 }, { "clipKnee", 100 }, { "limOn", 0 } }, true },
         { "Spectral + de-esser",  { { "stabilize", 100 }, { "specRes", 100 }, { "dsRange", 12 }, { "dsThr", -50 } }, true },
         { "Low/High cut",         { { "lowCut", 120 }, { "highCut", 8000 } }, true },
-        { "Tout a fond 1.2",      { { "in", 15 }, { "mouth", 100 }, { "mask", 100 }, { "satDrive1", 24 }, { "satDrive2", 24 },
+        { "Tout a fond 1.2",      { { "in", 15 }, { "talon", 100 }, { "wings", 100 }, { "satDrive1", 24 }, { "satDrive2", 24 },
                                     { "satDrive3", 24 }, { "charAmt", 100 }, { "airMid", 100 }, { "airHigh", 100 }, { "depth3d", 100 },
                                     { "space", 100 }, { "ott", 100 }, { "punch", 100 }, { "limGain", 24 }, { "os", 4 } }, true },
     };
@@ -141,19 +141,19 @@ int main()
     // --- Audibilite : difference avec le reglage neutre
     {
         RavennProcessor ref; const auto base = run (ref, 48000.0, 512, 0.5f, 3.0, true);
-        for (auto [id, band] : { std::pair<const char*, int> { "mouth", -1 }, { "mask", 3 }, { "punch", -1 }, { "ott", -1 } })
+        for (auto [id, band] : { std::pair<const char*, int> { "talon", -1 }, { "wings", 3 }, { "punch", -1 }, { "ott", -1 } })
             for (float amt : { 25.f, 50.f, 100.f })
             {
                 RavennProcessor p;
                 setP (p, id, amt);
-                if (band >= 0) setP (p, "maskBand", (float) band);
+                if (band >= 0) setP (p, "wingsBand", (float) band);
                 const auto r = run (p, 48000.0, 512, 0.5f, 3.0, true);
                 const float d = diffDb (r.out, base.out);
                 std::printf ("%-8s %3.0f %%  difference %6.1f dB  %s\n", id, amt, d, check (d > -40.f));
             }
         // Comme MONSTER, Mouth mord plus fort quand le niveau monte
         RavennProcessor q0; const auto lo0 = run (q0, 48000.0, 512, 0.03f, 3.0, true);
-        RavennProcessor q1; setP (q1, "mouth", 100); const auto lo1 = run (q1, 48000.0, 512, 0.03f, 3.0, true);
+        RavennProcessor q1; setP (q1, "talon", 100); const auto lo1 = run (q1, 48000.0, 512, 0.03f, 3.0, true);
         const float d = diffDb (lo1.out, lo0.out);
         std::printf ("%-22s difference %6.1f dB  %s\n", "Mouth 100 a -30 dB", d, check (d < -20.f));
     }
@@ -161,7 +161,7 @@ int main()
     // --- Bypass : sortie = entree (No Latency, reglages extremes)
     {
         RavennProcessor a; setP (a, "noLatency", 1); setP (a, "bypass", 1);
-        setP (a, "mouth", 100); setP (a, "clip", 15); setP (a, "ott", 100); setP (a, "punch", 100);
+        setP (a, "talon", 100); setP (a, "clip", 15); setP (a, "ott", 100); setP (a, "punch", 100);
         const auto r = run (a, 48000.0, 512, 0.5f, 2.0, true);
         juce::AudioBuffer<float> buf (2, 512); Gen gen (48000.0); std::vector<float> ref;
         for (int pos = 0; pos < (int) (48000.0 * 2.0); pos += 512)
@@ -267,7 +267,7 @@ int main()
         auto runMono = [] (float d3, double& corr, double& monoE)
         {
             RavennProcessor p;
-            setP (p, "depth3d", d3); setP (p, "body", 0); setP (p, "limOn", 0); setP (p, "noLatency", 1);
+            setP (p, "depth3d", d3); setP (p, "body", 0); setP (p, "limOn", 0); setP (p, "noLatency", 0);   // 2.3b : la stereo spectrale demande la latence normale
             p.prepareToPlay (48000.0, 512);
             juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer midi; Gen gen (48000.0);
             double lr = 0, ll = 0, rr = 0; monoE = 0;
@@ -428,10 +428,10 @@ int main()
     {
         RavennProcessor p;
         setP (p, "mbOn", 1);
-        for (int k = 1; k <= 4; ++k) { setP (p, ("mbThr" + juce::String (k)).toRawUTF8(), -35); setP (p, ("mbRatio" + juce::String (k)).toRawUTF8(), 6); }
+        for (int k = 1; k <= 4; ++k) { setP (p, ("pmbOn" + juce::String (k)).toRawUTF8(), 1); setP (p, ("pmbThr" + juce::String (k)).toRawUTF8(), -35); setP (p, ("pmbRatio" + juce::String (k)).toRawUTF8(), 6); }
         run (p, 48000.0, 512, 0.5f, 3.0);
         float gr[4]; bool all = true;
-        for (int k = 0; k < 4; ++k) { gr[k] = p.mbGrAcc[(size_t) k].load(); all = all && gr[k] < -1.f; }
+        for (int k = 0; k < 4; ++k) { gr[k] = p.pmbGrAcc[(size_t) k].load(); all = all && gr[k] < -1.f; }
         std::printf ("%-22s GR %.1f / %.1f / %.1f / %.1f dB  %s\n", "Multibande GR", gr[0], gr[1], gr[2], gr[3], check (all));
 
         // sans compression (seuil 0 dB, ratio 1) : transparent (bandes resommees)
@@ -523,27 +523,27 @@ int main()
     // --- Slots A/B/C/D
     {
         RavennProcessor p;
-        setP (p, "mouth", 10); p.selectSlot (1); setP (p, "mouth", 20); p.selectSlot (2); setP (p, "mouth", 30);
+        setP (p, "talon", 10); p.selectSlot (1); setP (p, "talon", 20); p.selectSlot (2); setP (p, "talon", 30);
         p.selectSlot (0);
-        const float a0 = p.apvts.getRawParameterValue ("mouth")->load();
+        const float a0 = p.apvts.getRawParameterValue ("talon")->load();
         p.selectSlot (2);
-        const float c0 = p.apvts.getRawParameterValue ("mouth")->load();
+        const float c0 = p.apvts.getRawParameterValue ("talon")->load();
         std::printf ("%-22s A=%.0f C=%.0f  %s\n", "Slots A/B/C/D", a0, c0, check (std::abs (a0 - 10.f) < 0.5f && std::abs (c0 - 30.f) < 0.5f));
     }
 
     // --- RESET : tout revient par defaut, UNDO annule, REDO refait
     {
         RavennProcessor p;
-        setP (p, "mouth", 80); setP (p, "mbOn", 1); setP (p, "limGain", 9);
+        setP (p, "talon", 80); setP (p, "mbOn", 1); setP (p, "limGain", 9);
         p.getStateInformation (*std::make_unique<juce::MemoryBlock>());   // pousse les valeurs dans l'arbre
         p.undo.beginNewTransaction();
         auto val = [&] (const char* id) { return p.apvts.getRawParameterValue (id)->load(); };
         p.resetAllParameters();
-        const bool resetOk = val ("mouth") == 0.f && val ("mbOn") < 0.5f && val ("limGain") == 0.f;
+        const bool resetOk = val ("talon") == 0.f && val ("mbOn") < 0.5f && val ("limGain") == 0.f;
         p.undo.undo();
-        const bool undoOk = std::abs (val ("mouth") - 80.f) < 0.01f && val ("mbOn") > 0.5f && std::abs (val ("limGain") - 9.f) < 0.01f;
+        const bool undoOk = std::abs (val ("talon") - 80.f) < 0.01f && val ("mbOn") > 0.5f && std::abs (val ("limGain") - 9.f) < 0.01f;
         p.undo.redo();
-        const bool redoOk = val ("mouth") == 0.f && val ("limGain") == 0.f;
+        const bool redoOk = val ("talon") == 0.f && val ("limGain") == 0.f;
         std::printf ("%-22s reset %s, undo %s, redo %s  %s\n", "RESET + undo/redo", resetOk ? "ok" : "NON", undoOk ? "ok" : "NON",
                      redoOk ? "ok" : "NON", check (resetOk && undoOk && redoOk));
     }
@@ -552,7 +552,7 @@ int main()
     {
         RavennProcessor p;
         p.undo.beginNewTransaction();
-        setP (p, "mouth", 70);
+        setP (p, "talon", 70);
         p.apvts.state.setProperty ("dummy", 1, nullptr);
         p.undo.beginNewTransaction();
         // laisser l'APVTS pousser la valeur dans l'arbre
@@ -566,10 +566,10 @@ int main()
         struct Cfg { const char* name; std::vector<std::pair<const char*, float>> prm; };
         std::vector<Cfg> cfgs = {
             { "defaut (x2)", {} },
-            { "tout actif x2", { { "mouth", 50 }, { "mask", 50 }, { "satDrive1", 6 }, { "satDrive2", 6 }, { "satDrive3", 6 },
+            { "tout actif x2", { { "talon", 50 }, { "wings", 50 }, { "satDrive1", 6 }, { "satDrive2", 6 }, { "satDrive3", 6 },
                                  { "charAmt", 50 }, { "airMid", 50 }, { "airHigh", 50 }, { "depth3d", 50 }, { "space", 30 },
                                  { "ott", 50 }, { "punch", 30 }, { "charWow", 30 } } },
-            { "tout actif x8", { { "mouth", 50 }, { "mask", 50 }, { "satDrive1", 6 }, { "satDrive2", 6 }, { "satDrive3", 6 },
+            { "tout actif x8", { { "talon", 50 }, { "wings", 50 }, { "satDrive1", 6 }, { "satDrive2", 6 }, { "satDrive3", 6 },
                                  { "charAmt", 50 }, { "airMid", 50 }, { "airHigh", 50 }, { "depth3d", 50 }, { "space", 30 },
                                  { "ott", 50 }, { "punch", 30 }, { "os", 3 } } },
         };
@@ -688,7 +688,7 @@ int main()
 
     // --- 1.8 : THE MASK ne fabrique pas de stereo sur une source mono
     {
-        RavennProcessor p; setP (p, "mask", 100.f); setP (p, "maskBand", 3.f); setP (p, "body", 0);
+        RavennProcessor p; setP (p, "wings", 100.f); setP (p, "wingsBand", 3.f); setP (p, "body", 0);
         p.prepareToPlay (48000.0, 512);
         juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer midi;
         Gen gen (48000.0);
@@ -706,7 +706,8 @@ int main()
                 }
         }
         const double sm = 10.0 * std::log10 ((ss + 1e-20) / (mm + 1e-20));
-        std::printf ("%-22s S/M %.1f dB  %s\n", "Mask sur mono", sm, check (sm < -60.0));
+        // 2.3 : WINGS ouvre aussi une source mono, avec moderation (moins que WIDTH)
+        std::printf ("%-22s S/M %.1f dB  %s\n", "Wings sur mono", sm, check (sm > -30.0 && sm < -12.0));
     }
 
     // --- 1.8 : KICK PRESENCE agit (et rien a zero)
@@ -721,6 +722,7 @@ int main()
     {
         RavennProcessor p;
         p.prepareToPlay (48000.0, 512);
+        p.startAutoIn();   // 2.3b : plus d AUTO IN automatique a l ouverture : on appuie sur le bouton
         run (p, 48000.0, 512, 1.4f, 5.0);
         const bool ready = p.getAutoInState() == 2;
         std::printf ("%-22s etat %d  IN conseille %+.1f dB  %s\n", "Auto IN", p.getAutoInState(), p.getAutoInResult(),
@@ -814,7 +816,7 @@ int main()
     {
         RavennProcessor a, b;
         for (auto* q : { &a, &b }) { setP (*q, "limOn", 0); setP (*q, "clip", 0); }
-        setP (b, "mouth", 100.f); setP (b, "depth", 100.f); setP (b, "air", 6.f); setP (b, "satDrive1", 12.f); setP (b, "satDrive2", 12.f);
+        setP (b, "talon", 100.f); setP (b, "depth", 100.f); setP (b, "air", 6.f); setP (b, "satDrive1", 12.f); setP (b, "satDrive2", 12.f);
         const auto ra = run (a, 48000.0, 512, 0.3f, 5.0), rb = run (b, 48000.0, 512, 0.3f, 5.0);
         std::printf ("Safe gain              couleurs a fond : %+.1f LU  %s\n", rb.lufs - ra.lufs, check (rb.lufs - ra.lufs < 1.5f));
     }
@@ -831,19 +833,115 @@ int main()
         std::printf ("%-22s %s\n", "Gros bloc 1000 > 128", check (std::isfinite (buf.getSample (0, 999))));
     }
 
+    // --- 2.3b : stereo spectrale : le Side ajoute est proportionnel au Mid (aucune phase), mono intact
+    {
+        gdsp::Spread sp; sp.prepare (48000.0);
+        for (double f : { 700.0, 2500.0 })
+        {
+            sp.reset();
+            double sm = 0, mm = 0, ss = 0; std::vector<double> Ms, Ss;
+            for (int i = 0; i < 48000; ++i)
+            {
+                double M = 0.3 * std::sin (2.0 * juce::MathConstants<double>::pi * f * i / 48000.0), S = 0.0;
+                sp.process (M, S, 1.0);
+                if (i > 8000) { Ms.push_back (M); Ss.push_back (S); sm += S * M; mm += M * M; }
+            }
+            const double r = sm / mm; double res = 0;
+            for (size_t k = 0; k < Ms.size(); ++k) { const double e = Ss[k] - r * Ms[k]; res += e * e; ss += Ss[k] * Ss[k]; }
+            const double resDb = 10.0 * std::log10 ((res + 1e-20) / (ss + 1e-20));
+            std::printf ("%-22s %.0f Hz : gain %.2f, ecart de phase %.1f dB  %s\n", "Stereo spectrale", f, r, resDb, check (resDb < -25.0 && std::abs (r) > 0.1));
+        }
+    }
+
+    // --- 2.3 : multibande a bandes libres
+    {
+        pmb::Engine e; e.prepare (48000.0);
+        // 1) transparent quand aucune bande n'agit (seuil au-dessus du signal)
+        for (int b = 0; b < 6; ++b) { auto& s = e.set[(size_t) b]; s.on = true; s.freq = pmb::defaultFreq[b]; s.thr = 0.0; s.ratio = 4.0; s.range = 24.0; }
+        e.update();
+        double maxErr = 0.0;
+        for (int i = 0; i < 48000; ++i)
+        {
+            const double in = 0.25 * std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * i / 48000.0) + 0.1 * std::sin (2.0 * juce::MathConstants<double>::pi * 3100.0 * i / 48000.0);
+            double x[2] = { in, in };
+            e.process (x, 2);
+            if (i > 4800) maxErr = std::max (maxErr, std::abs (x[0] - in));
+        }
+        std::printf ("%-22s %s (ecart max %.2e)\n", "PMB transparent", check (maxErr < 1e-6), maxErr);
+        // 2) une bande a 1 kHz comprime un sinus de 1 kHz fort, laisse 100 Hz tranquille
+        pmb::Engine c; c.prepare (48000.0);
+        for (auto& s : c.set) s.on = false;
+        c.set[0].on = true; c.set[0].freq = 1000.0; c.set[0].width = 1.0; c.set[0].thr = -30.0; c.set[0].ratio = 8.0; c.set[0].range = 24.0; c.set[0].att = 2.0; c.set[0].rel = 50.0;
+        c.update();
+        auto rmsOut = [&] (double f)
+        {
+            c.reset(); double acc = 0.0, accIn = 0.0;
+            for (int i = 0; i < 48000; ++i)
+            {
+                const double in = 0.5 * std::sin (2.0 * juce::MathConstants<double>::pi * f * i / 48000.0);
+                double x[2] = { in, in }; c.process (x, 2);
+                if (i > 24000) { acc += x[0] * x[0]; accIn += in * in; }
+            }
+            return 10.0 * std::log10 (acc / accIn);
+        };
+        const double g1k = rmsOut (1000.0), g100 = rmsOut (100.0);
+        std::printf ("%-22s %s (1 kHz %.1f dB, 100 Hz %.1f dB)\n", "PMB compresse sa bande", check (g1k < -6.0 && g100 > -1.0), g1k, g100);
+        // 2.3b : bande qui MONTE (boost) et bande MID qui ignore un signal de cotes
+        c.set[0].mode = 2; c.set[0].thr = -30.0; c.set[0].range = 9.0; c.update();
+        const double gUp = rmsOut (1000.0);
+        c.set[0].mode = 0; c.set[0].stereo = 1; c.update();
+        double sideErr = 0.0;
+        c.reset();
+        for (int i = 0; i < 24000; ++i)
+        {
+            const double v = 0.5 * std::sin (2.0 * juce::MathConstants<double>::pi * 1000.0 * i / 48000.0);
+            double x[2] = { v, -v }; c.process (x, 2);
+            if (i > 12000) sideErr = std::max (sideErr, std::abs (x[0] - v) + std::abs (x[1] + v));
+        }
+        std::printf ("%-22s %s (boost %+.1f dB, mid sur side : ecart %.1e)\n", "PMB boost + mid", check (gUp > 3.0 && sideErr < 1e-6), gUp, sideErr);
+        // 3) un ancien preset (4 bandes actives) devient 4 bandes libres
+        RavennProcessor p;
+        juce::ValueTree t ("PARAMS");
+        auto add = [&t] (const char* id, double v) { juce::ValueTree c2 ("PARAM"); c2.setProperty ("id", id, nullptr); c2.setProperty ("value", v, nullptr); t.appendChild (c2, nullptr); };
+        add ("mbOn", 1.0); add ("mbThr1", -22.0); add ("mbThr2", -18.0); add ("mbThr3", -18.0); add ("mbThr4", -18.0); add ("mbX1", 150.0);
+        pmb::migrateOldMultiband (t);
+        bool ok = false;
+        for (auto c2 : t) if (c2.getProperty ("id").toString() == "pmbThr1") ok = std::abs ((double) c2.getProperty ("value") + 22.0) < 0.01;
+        bool on4 = false;
+        for (auto c2 : t) if (c2.getProperty ("id").toString() == "pmbOn4") on4 = (double) c2.getProperty ("value") > 0.5;
+        std::printf ("%-22s %s\n", "PMB ancien preset", check (ok && on4));
+    }
+
+    // --- 2.2 : un ancien etat (sans INTENSITY) se recharge a l'identique, INTENSITY neutre
+    {
+        RavennProcessor p;
+        setP (p, "talon", 40); setP (p, "intensity", 50);
+        juce::MemoryBlock mb; p.getStateInformation (mb);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+        for (auto* c = xml->getFirstChildElement(); c != nullptr; c = c->getNextElement())
+            if (c->getStringAttribute ("id") == "intensity") { xml->removeChildElement (c, true); break; }
+        juce::MemoryBlock old; juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        setP (p, "intensity", 90); setP (p, "talon", 0);
+        p.setStateInformation (old.getData(), (int) old.getSize());
+        const float iv = p.apvts.getRawParameterValue ("intensity")->load(), mv = p.apvts.getRawParameterValue ("talon")->load();
+        std::printf ("%-22s %s (intensity %.0f, talon %.0f)\n", "Ancien preset 2.1", check (std::abs (iv) < 0.01f && std::abs (mv - 40.f) < 0.01f), iv, mv);
+    }
+
     // --- Capture de l'interface
     {
         RavennProcessor p;
-        setP (p, "clip", 4); setP (p, "mouth", 45); setP (p, "mask", 30); setP (p, "monoBass", 1); setP (p, "limGain", 3);
+        setP (p, "clip", 4); setP (p, "talon", 45); setP (p, "wings", 30); setP (p, "monoBass", 1); setP (p, "limGain", 3);
         setP (p, "depth", 20); setP (p, "analog", 25); setP (p, "width", 120); setP (p, "tilt", 1.5f);
         run (p, 48000.0, 512, 0.8f, 6.0);
         std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
-        for (int pg = 0; pg < 12; ++pg)
+        setP (p, "intensity", 80);
+        for (int pg = 0; pg < 13; ++pg)
         {
             if (auto* re = dynamic_cast<RavennEditor*> (ed.get()))
             {
                 if (pg == 5) re->selectBand (1);
-                if (pg < 9) re->setPage (pg);
+                if (pg == 12) { re->closeOverlays(); re->setPage (9); }   // 2.2 : accueil VENOM
+                else if (pg < 9) re->setPage (pg);
                 else if (pg == 9) re->showPresetBrowser (true);
                 else
                 {
@@ -859,6 +957,9 @@ int main()
             juce::PNGImageFormat().writeImageToStream (img, os);
             std::printf ("Capture UI : %s\n", out.getFullPathName().toRawUTF8());
         }
+        std::printf ("fermeture editeur...\n"); std::fflush (stdout);
+        ed.reset();
+        std::printf ("editeur ferme\n"); std::fflush (stdout);
     }
 
     std::printf ("\n%s (%d echec(s))\n", failures == 0 ? "TOUS LES TESTS PASSENT" : "DES TESTS ECHOUENT", failures);

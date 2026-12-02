@@ -1,5 +1,37 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "ProMb.h"
+
+// 2.2 : un etat ou un preset enregistre avant INTENSITY la recoit a 50 (neutre)
+inline void withNeutralIntensity (juce::ValueTree& t)
+{
+    pmb::migrateOldMultiband (t);   // 2.3 : ancien multibande -> bandes libres
+    // 2.3b : renommage en profondeur mouth -> talon, mask -> wings, maskBand -> wingsBand
+    for (auto c : t)
+    {
+        const auto id = c.getProperty ("id").toString();
+        if (id == "mouth") c.setProperty ("id", "talon", nullptr);
+        else if (id == "mask") c.setProperty ("id", "wings", nullptr);
+        else if (id == "maskBand") c.setProperty ("id", "wingsBand", nullptr);
+    }
+    // 2.3b : INTENSITY devient une couche bonus (0 = neutre). Etats 2.2 / 2.3 : 50 etait neutre.
+    if (! t.hasProperty ("iv2"))
+    {
+        t.setProperty ("iv2", 1, nullptr);
+        for (auto c : t)
+            if (c.getProperty ("id").toString() == "intensity")
+            {
+                const double v = (double) c.getProperty ("value", 50.0);
+                c.setProperty ("value", juce::jmax (0.0, (v - 50.0) * 2.0), nullptr);
+                return;
+            }
+    }
+    for (auto c : t) if (c.getProperty ("id").toString() == "intensity") return;
+    juce::ValueTree p ("PARAM");
+    p.setProperty ("id", "intensity", nullptr);
+    p.setProperty ("value", 0.0, nullptr);
+    t.appendChild (p, nullptr);
+}
 
 // Presets d'usine (dans le code) + presets utilisateur (fichiers .preset
 // dans Documents/ravenn/Presets).

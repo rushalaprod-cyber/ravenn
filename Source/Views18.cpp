@@ -88,15 +88,15 @@ void ClipWave::paint (juce::Graphics& g)
         GlyphArrangement ga; ga.addLineOfText (g.getCurrentFont(), t, 0, 0);
         g.drawText (t, lg.removeFromLeft (ga.getBoundingBox (0, -1, true).getWidth() + 8.f * s), Justification::centredLeft);
     };
-    item (ui::pink, ui::tr ("AVANT"));
-    item (ui::cyan, ui::tr ("APRÈS"));
-    item (Colours::white, ui::tr ("COUPÉ"));
+    item (ui::pink, ui::en ("AVANT"));
+    item (ui::cyan, ui::en ("APRÈS"));
+    item (Colours::white, ui::en ("COUPÉ"));
     const int band = (int) proc.apvts.getRawParameterValue ("clipBand")->load();
     if (band > 0 && band < 4)
     {
         static const char* bn[4] = { "", "LOW", "MID", "HIGH" };
         g.setColour (ui::amber);
-        g.drawText (ui::tr ("BANDE ") + bn[band], lg, Justification::centredRight);
+        g.drawText (ui::en ("BANDE ") + bn[band], lg, Justification::centredRight);
     }
 }
 
@@ -105,11 +105,11 @@ void MaskMeter::paint (juce::Graphics& g)
     using namespace juce;
     auto r = getLocalBounds().toFloat();
     const float s = jmax (0.6f, r.getHeight() / 30.f);
-    const bool active = proc.apvts.getRawParameterValue ("mask")->load() > 0.f;
+    const bool active = proc.apvts.getRawParameterValue ("wings")->load() > 0.f;
     g.setFont (ui::font (8.f * s, true, 0.08f));
     auto top = r.removeFromTop (r.getHeight() * 0.5f);
     g.setColour (ui::dim);
-    g.drawText ("SIDE", top, Justification::centredLeft);
+    g.drawText (ui::vt ("SIDE"), top, Justification::centredLeft);
     g.setColour (active ? ui::text : ui::dim);
     g.drawText ((lift >= 0.f ? "+" : "") + String (lift, 1) + " dB", top, Justification::centredRight);
     auto bar = r.reduced (0, 3.f * s);
@@ -121,7 +121,7 @@ void MaskMeter::paint (juce::Graphics& g)
     {
         g.setColour (ui::amber);
         g.setFont (ui::font (7.f * s, true));
-        g.drawText (ui::tr ("GARDE MONO"), bar.reduced (3.f, 0), Justification::centredRight);
+        g.drawText (ui::en ("GARDE MONO"), bar.reduced (3.f, 0), Justification::centredRight);
     }
 }
 
@@ -148,13 +148,27 @@ void FineSlider::mouseDown (const juce::MouseEvent& e)
 // 1.9 : APPARENCE
 namespace ui
 {
-    juce::StringArray themeNames() { return { "NOCTURNE", "MIDNIGHT", "CARBON", "EMBER", "MATRIX", "ROSE" }; }
+    juce::StringArray themeNames() { return { "NOCTURNE", "MIDNIGHT", "CARBON", "EMBER", "MATRIX", "ROSE", "ASCENSION",
+                                              "raven", "silver", "blood", "venom", "abyss", "ember", "gold", "ice" }; }
 
     void applyTheme()
     {
         using juce::Colour;
+        // 2.2 VENOM : fond noir, un seul accent par theme (corbeau, argent, sang, venom)
+        if (appearance.theme >= 7)
+        {
+            const Colour a = appearance.accent.isTransparent() ? venomAccent (appearance.theme - 7) : appearance.accent;
+            bg = Colour (0xff000000); panel = Colour (0xff0b0b0d); edge = Colour (0xff232328); track = Colour (0xff1c1c22);
+            text = Colour (0xffecebef); dim = Colour (0xff8a8a94);
+            // roles gardes distincts (ecart invisible) : sinon, en repassant a un style classique,
+            // les boutons ne retrouvaient plus leur couleur (tout devenait pareil)
+            auto nudge = [] (Colour c, int k) { return Colour ((juce::uint8) c.getRed(), (juce::uint8) c.getGreen(), (juce::uint8) juce::jlimit (0, 255, c.getBlue() + (c.getBlue() > 200 ? -k : k)), c.getAlpha()); };
+            violet = a; red = nudge (a, 1); amber = nudge (a, 2); pink = a.darker (0.3f);
+            cyan = a.interpolatedWith (juce::Colours::white, 0.35f); green = a.interpolatedWith (juce::Colours::white, 0.2f); blue = a.darker (0.5f);
+            return;
+        }
         struct T { juce::uint32 bg, panel, edge, track, text, dim, violet, cyan, pink, red, amber, green, blue; };
-        static const T themes[6] = {
+        static const T themes[7] = {
             // RAVENN : noir, blanc, bleus
             { 0xff07080b, 0xff151821, 0xff2f3640, 0xff151920, 0xffe8edf3, 0xff8a93a0, 0xff6fb6ff, 0xffc2e3ff, 0xff8ea2bd, 0xfff5f8fb, 0xffd2dae3, 0xff79d4ff, 0xff2f6fe0 },
             // MIDNIGHT : bleu nuit profond, accents violets
@@ -166,8 +180,10 @@ namespace ui
             // MATRIX : vert phosphore
             { 0xff020604, 0xff060d09, 0xff1b3324, 0xff101f16, 0xffe2f5e8, 0xff6f9479, 0xff2fd06a, 0xff9cf5b8, 0xff5fa37a, 0xfff0fff4, 0xffc3e6cd, 0xff63e893, 0xff1e8f48 },
             // ROSE : rose et prune
-            { 0xff070308, 0xff0d070f, 0xff35213a, 0xff1d1220, 0xfff7e9f6, 0xff9a7c98, 0xffff4fa3, 0xffffa8d4, 0xffc47aa8, 0xfffff2fa, 0xffe9c9df, 0xffff7fc0, 0xffc22a78 } };
-        const auto& t = themes[juce::jlimit (0, 5, appearance.theme)];
+            { 0xff070308, 0xff0d070f, 0xff35213a, 0xff1d1220, 0xfff7e9f6, 0xff9a7c98, 0xffff4fa3, 0xffffa8d4, 0xffc47aa8, 0xfffff2fa, 0xffe9c9df, 0xffff7fc0, 0xffc22a78 },
+            // ASCENSION : noir, blanc os, or
+            { 0xff050506, 0xff0c0c0d, 0xff3a3834, 0xff1a1918, 0xfff4f1ea, 0xffa29d93, 0xffd8c08a, 0xfff4ead2, 0xffb9b2a6, 0xffffffff, 0xffe7d6ad, 0xffe8dcb8, 0xff8f7a4e } };
+        const auto& t = themes[juce::jlimit (0, 6, appearance.theme)];
         bg = Colour (t.bg); panel = Colour (t.panel); edge = Colour (t.edge); track = Colour (t.track);
         text = Colour (t.text); dim = Colour (t.dim); violet = Colour (t.violet); cyan = Colour (t.cyan);
         pink = Colour (t.pink); red = Colour (t.red); amber = Colour (t.amber); green = Colour (t.green); blue = Colour (t.blue);
@@ -195,7 +211,16 @@ namespace ui
             appearance.knobStyle = x->getIntAttribute ("knob", 0);
             appearance.hiddenTabs.parseString (x->getStringAttribute ("hidden", "0"), 16);
             appearance.scale = (float) x->getDoubleAttribute ("scale", 1.0);
+            if (x->getIntAttribute ("ver", 0) < 3)   // design 2.2 VENOM : on bascule une fois dessus (theme corbeau)
+            {
+                appearance.knobStyle = 4; appearance.theme = 7; appearance.accent = juce::Colour(); appearance.cover = false;
+                applyTheme(); saveAppearance();
+            }
         }
+        // apercu / tests : RAVENN_STYLE force le style (sans toucher aux reglages enregistres)
+        const auto forced = juce::SystemStats::getEnvironmentVariable ("RAVENN_STYLE", {});
+        if (forced == "ascension") { appearance.knobStyle = 3; appearance.theme = 6; appearance.accent = juce::Colour(); appearance.cover = false; }
+        if (forced.startsWith ("venom")) { appearance.knobStyle = 4; appearance.theme = 7 + juce::jlimit (0, numVenomThemes - 1, forced.getTrailingIntValue()); appearance.accent = juce::Colour(); appearance.cover = false; }
         applyTheme();
     }
 
@@ -208,6 +233,7 @@ namespace ui
         x.setAttribute ("knob", appearance.knobStyle);
         x.setAttribute ("hidden", appearance.hiddenTabs.toString (16));
         x.setAttribute ("scale", appearance.scale);
+        x.setAttribute ("ver", 3);
         appearanceFile().getParentDirectory().createDirectory();
         x.writeTo (appearanceFile());
     }
@@ -245,7 +271,7 @@ void OutFader::paint (juce::Graphics& g)
     g.drawRoundedRectangle (r.reduced (0.5f), 3.f, 1.f);
     g.setFont (ui::font (jmax (8.f, h * 0.46f), true, 0.12f));
     g.setColour (ui::text);
-    g.drawText ("OUTPUT", r.reduced (7.f, 0), Justification::centredLeft);
+    g.drawText (ui::vt ("OUTPUT"), r.reduced (7.f, 0), Justification::centredLeft);
     g.drawText ((v > 0 ? "+" : "") + String (v, 1) + " dB", r.reduced (7.f, 0), Justification::centredRight);
 }
 

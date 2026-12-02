@@ -15,7 +15,9 @@ namespace
     void drawPanelFrame (juce::Graphics& g, juce::Rectangle<float> a, juce::Colour accent, float s)
     {
         using namespace juce;
+        if (ui::venom()) { ui::drawVenomPanel (g, a, s); return; }
         if (ui::appearance.knobStyle == 0) { ui::drawMetalPanel (g, a, accent, s); return; }
+        if (ui::appearance.knobStyle == 3) { ui::drawMarblePanel (g, a, accent, s); return; }
         const float rad = 3.f * s;
         g.setColour (Colours::black.withAlpha (0.45f));
         g.fillRoundedRectangle (a.translated (0, 3.f * s), rad);
@@ -64,16 +66,24 @@ namespace
     {
         using namespace juce;
         auto r = a.reduced (14.f * s, 10.f * s).removeFromTop (16.f * s);
+        if (ui::venom())
+        {
+            // titre sobre en minuscules, sans ornement
+            g.setColour (ui::text.withAlpha (0.92f));
+            g.setFont (ui::font (14.f * s));
+            g.drawText (ui::lower (t), r, Justification::centredLeft);
+            return;
+        }
         const float d = 7.f * s;
         Path diamond;
         diamond.addPolygon ({ r.getX() + d * 0.5f, r.getCentreY() }, 4, d * 0.5f, 0.f);
         g.setColour (accent);
-        g.fillPath (diamond);
+        if (! ui::asc()) g.fillPath (diamond);
         g.setColour (ui::text.withAlpha (0.9f));
-        const auto f = ui::font (11.f * s, true, 0.32f);
+        const auto f = ui::asc() ? ui::serif (12.5f * s, false, 0.36f) : ui::font (11.f * s, true, 0.32f);
         g.setFont (f);
         auto tr2 = r.withTrimmedLeft (d + 8.f * s);
-        g.drawText (t, tr2, Justification::centredLeft);
+        g.drawText (ui::lower (t), tr2, Justification::centredLeft);
         // filet grave qui prolonge le titre et s'efface
         const float tw = GlyphArrangement::getStringWidth (f, t);
         const float x0 = tr2.getX() + tw + 10.f * s, x1 = r.getRight();
@@ -87,7 +97,13 @@ namespace
 }
 
 //==============================================================================
-RavennLookAndFeel::RavennLookAndFeel() { ui::setActiveLnf (this); applyColours(); }
+RavennLookAndFeel::RavennLookAndFeel()
+{
+    aldine = juce::Typeface::createSystemTypefaceFor (BinaryData::aldine_otf, BinaryData::aldine_otfSize);
+    if (aldine != nullptr) setDefaultSansSerifTypeface (aldine);
+    ui::setActiveLnf (this);
+    applyColours();
+}
 
 void RavennLookAndFeel::applyColours()
 {
@@ -129,6 +145,20 @@ void RavennLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
     const float radius = b.getWidth() * 0.5f;
     if (radius < 8.f) return;
 
+    if (ui::venom())
+    {
+        float zero = 0.f;
+        if (slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0) zero = (float) slider.valueToProportionOfLength (0.0);
+        ui::drawVenomKnob (g, b, pos, zero, startAngle, endAngle, ui::violet, slider.isMouseButtonDown() ? 1.f : (slider.isMouseOver() ? 0.35f : 0.f));
+        return;
+    }
+    if (ui::appearance.knobStyle == 3)
+    {
+        float zero = 0.f;
+        if (slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0) zero = (float) slider.valueToProportionOfLength (0.0);
+        ui::drawMarbleKnob (g, b, pos, zero, startAngle, endAngle, slider.getTextFromValue (slider.getValue()));
+        return;
+    }
     if (ui::appearance.knobStyle == 0)
     {
         float zero = 0.f;
@@ -220,7 +250,48 @@ void RavennLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b
     const auto accent = b.findColour (TextButton::buttonOnColourId);
     const float alpha = b.isEnabled() ? 1.f : 0.35f;
 
+    if (ui::venom())
+    {
+        // VENOM : onglets discrets, pastilles arrondies ; actif = accent plein
+        if (b.getProperties().contains ("tab"))
+        {
+            if (b.getToggleState() || hover)
+            {
+                g.setColour (Colour (0xff1a1a1e).withAlpha (b.getToggleState() ? 1.f : 0.6f));
+                g.fillRoundedRectangle (r, jmin (8.f, r.getHeight() * 0.3f));
+            }
+            return;
+        }
+        const float pr = r.getHeight() * 0.5f;
+        if (b.getToggleState())
+        {
+            g.setColour (accent.withMultipliedAlpha (alpha));
+            g.fillRoundedRectangle (r, pr);
+        }
+        else
+        {
+            g.setColour (Colour (0xff0e0e11).brighter (hover ? 0.25f : 0.f).withMultipliedAlpha (alpha));
+            g.fillRoundedRectangle (r, pr);
+            g.setColour ((hover ? accent.withAlpha (0.7f) : Colour (0xff2e2e35)).withMultipliedAlpha (alpha));
+            g.drawRoundedRectangle (r.reduced (0.5f), pr, 1.f);
+        }
+        if (down) { g.setColour (Colours::white.withAlpha (0.08f)); g.fillRoundedRectangle (r, pr); }
+        return;
+    }
     // Onglets : plaques gravees, l'onglet actif est souligne d'un trait de lumiere
+    if (b.getProperties().contains ("tab") && ui::asc())
+    {
+        const bool on = b.getToggleState();
+        if (on || hover)
+        {
+            g.setGradientFill (ColourGradient (Colours::white.withAlpha (on ? 0.10f : 0.05f), r.getCentreX(), r.getBottom(), Colours::transparentWhite, r.getCentreX(), r.getY(), false));
+            g.fillRect (r);
+        }
+        auto line = r.removeFromBottom (on ? 2.f : 1.f);
+        g.setGradientFill (ColourGradient (accent.withAlpha (0.f), line.getX(), 0, accent.withAlpha (on ? 1.f : 0.25f), line.getCentreX(), 0, true));
+        g.fillRect (line);
+        return;
+    }
     if (b.getProperties().contains ("tab"))
     {
         const bool on = b.getToggleState();
@@ -253,7 +324,7 @@ void RavennLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b
         g.setColour (Colours::white.withAlpha (0.22f * alpha));
         g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.f);
     }
-    else if (ui::appearance.knobStyle == 0)
+    else if (ui::appearance.knobStyle == 0 || ui::appearance.knobStyle == 3)
     {
         // bouton en titane usine : biseau clair en haut, ombre en bas
         g.setColour (Colours::black.withAlpha (0.5f * alpha));
@@ -286,6 +357,46 @@ void RavennLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, 
 {
     using namespace juce;
     auto col = b.findColour (b.getToggleState() ? TextButton::textColourOnId : TextButton::textColourOffId);
+    if (b.getProperties().contains ("icon"))
+    {
+        // 2.3 : fleche courbe (undo vers la gauche, redo vers la droite)
+        const bool redo = b.getProperties()["icon"].toString() == "redo";
+        auto r = b.getLocalBounds().toFloat().reduced (b.getHeight() * 0.28f);
+        const float sz = jmin (r.getWidth(), r.getHeight());
+        r = r.withSizeKeepingCentre (sz, sz);
+        Path p;
+        const float cx = r.getCentreX(), cy = r.getCentreY() + sz * 0.08f, rad = sz * 0.34f;
+        p.addCentredArc (cx, cy, rad, rad, 0.f, redo ? -1.9f : 1.9f, redo ? 1.2f : -1.2f, true);
+        g.setColour ((b.isEnabled() ? ui::text : ui::dim).withMultipliedAlpha (b.isEnabled() ? 0.9f : 0.45f));
+        const float lw = jmax (1.4f, sz * 0.09f);
+        g.strokePath (p, PathStrokeType (lw, PathStrokeType::curved, PathStrokeType::rounded));
+        const auto tip = Point<float> (cx, cy).getPointOnCircumference (rad, redo ? -1.9f : 1.9f);
+        const float dir = redo ? -1.f : 1.f, h = sz * 0.2f;
+        Path head;
+        head.addTriangle (tip.x - dir * h * 0.15f, tip.y - h, tip.x + dir * h * 1.05f, tip.y - h * 0.05f, tip.x - dir * h * 0.1f, tip.y + h * 0.85f);
+        g.fillPath (head);
+        return;
+    }
+    if (ui::venom())
+    {
+        // texte en minuscules ; sur l'accent plein : noir (accents clairs) ou blanc
+        const bool tab = b.getProperties().contains ("tab");
+        auto c = tab ? (b.getToggleState() ? ui::text : ui::dim)
+                     : (b.getToggleState() ? (b.findColour (TextButton::buttonOnColourId).getPerceivedBrightness() > 0.45f ? Colours::black : Colours::white)
+                                           : ui::text.withAlpha (0.85f));
+        g.setColour (c.withMultipliedAlpha (b.isEnabled() ? 1.f : 0.4f));
+        const float h = (float) b.getHeight();
+        auto f = ui::font (jlimit (8.f, 16.f, h * (tab ? 0.42f : 0.38f)), false, 0.02f);
+        const auto text = ui::lower (b.getButtonText());
+        const int padX = jmax (4, roundToInt (h * 0.22f));
+        const float avail = (float) b.getWidth() - 2.f * (float) padX;
+        GlyphArrangement ga; ga.addLineOfText (f, text, 0.f, 0.f);
+        const float tw = ga.getBoundingBox (0, -1, true).getWidth();
+        if (tw > avail && tw > 0.f) f = f.withHeight (jmax (7.f, f.getHeight() * avail / tw));
+        g.setFont (f);
+        g.drawFittedText (text, b.getLocalBounds().reduced (padX, 1), Justification::centred, 1, 0.8f);
+        return;
+    }
     if (b.getProperties().contains ("tab"))
         col = b.getToggleState() ? Colours::white : ui::dim;
     else if (b.getToggleState() && b.findColour (TextButton::buttonOnColourId).getPerceivedBrightness() > 0.7f)
@@ -293,13 +404,14 @@ void RavennLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, 
     col = col.withMultipliedAlpha (b.isEnabled() ? 1.f : 0.4f);
     g.setColour (col);
     const float h = (float) b.getHeight();
-    auto f = ui::font (jlimit (8.f, 16.f, h * 0.36f), true, 0.08f);
+    auto f = (ui::asc() && b.getProperties().contains ("tab")) ? ui::serif (jlimit (8.f, 17.f, h * 0.46f), false, 0.28f)
+                                                                : ui::font (jlimit (8.f, 16.f, h * 0.36f), true, 0.08f);
     // marges confortables : le texte ne colle jamais aux bords. Sur un petit bouton, la police
     // retrecit d'abord (jusqu'a 7 px) plutot que de couper le texte en "H...".
     const float w = (float) b.getWidth();
     int padX = jmax (6, roundToInt (h * 0.28f));
     const int padY = jmax (2, roundToInt (h * 0.12f));
-    const auto text = b.getButtonText();
+    const auto text = ui::lower (b.getButtonText());
     auto textW = [&] { GlyphArrangement ga; ga.addLineOfText (f, text, 0.f, 0.f); return ga.getBoundingBox (0, -1, true).getWidth(); };
     float tw = textW();
     if (tw > w - 2.f * (float) padX)
@@ -320,10 +432,11 @@ void RavennLookAndFeel::drawComboBox (juce::Graphics& g, int w, int h, bool, int
 {
     using namespace juce;
     auto r = Rectangle<float> (0, 0, (float) w, (float) h).reduced (3.f);
-    const float rad = jmin (4.f, r.getHeight() * 0.2f);
-    g.setColour (Colour (0xff0b0f15));
+    const float rad = ui::venom() ? jmin (7.f, r.getHeight() * 0.3f) : jmin (4.f, r.getHeight() * 0.2f);
+    g.setColour (Colour (ui::venom() ? 0xff0e0e11 : 0xff0b0f15));
     g.fillRoundedRectangle (r, rad);
-    g.setColour (ui::violet.withAlpha (box.isMouseOver (true) ? 0.7f : 0.35f));
+    if (ui::venom()) g.setColour (box.isMouseOver (true) ? ui::violet.withAlpha (0.8f) : Colour (0xff2e2e35));
+    else g.setColour (ui::violet.withAlpha (box.isMouseOver (true) ? 0.7f : 0.35f));
     g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.f);
 
     Path arrow;
@@ -352,6 +465,24 @@ juce::Font RavennLookAndFeel::getPopupMenuFont()
     return ui::font (15.f);
 }
 
+void RavennLookAndFeel::drawLabel (juce::Graphics& g, juce::Label& l)
+{
+    g.fillAll (l.findColour (juce::Label::backgroundColourId));
+    if (l.isBeingEdited()) return;
+    g.setColour (l.findColour (juce::Label::textColourId).withMultipliedAlpha (l.isEnabled() ? 1.f : 0.5f));
+    g.setFont (getLabelFont (l));
+    const auto area = getLabelBorderSize (l).subtractedFrom (l.getLocalBounds());
+    g.drawFittedText (ui::lower (l.getText()), area, l.getJustificationType(),
+                      juce::jmax (1, (int) ((float) area.getHeight() / g.getCurrentFont().getHeight())), l.getMinimumHorizontalScale());
+}
+
+void RavennLookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool sep, bool active, bool hl,
+                                           bool ticked, bool sub, const juce::String& text, const juce::String& sc,
+                                           const juce::Drawable* icon, const juce::Colour* tc)
+{
+    LookAndFeel_V4::drawPopupMenuItem (g, area, sep, active, hl, ticked, sub, ui::lower (text), sc, icon, tc);
+}
+
 juce::Font RavennLookAndFeel::getLabelFont (juce::Label& l)
 {
     return ui::font (juce::jlimit (9.f, 22.f, (float) l.getHeight() * 0.7f));
@@ -368,6 +499,8 @@ NeonKnob::NeonKnob (juce::AudioProcessorValueTreeState& s, const juce::String& i
     slider.setTooltip (tip);
     slider.getProperties().set ("title", t);
     slider.setMouseDragSensitivity (220);
+    rep.c = this;
+    slider.addListener (&rep);
     addAndMakeVisible (slider);
 
     att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, id, slider);
@@ -378,17 +511,31 @@ NeonKnob::NeonKnob (juce::AudioProcessorValueTreeState& s, const juce::String& i
 void NeonKnob::resized()
 {
     auto r = getLocalBounds();
-    r.removeFromBottom (juce::jmax (14, getHeight() / 7));
+    // VENOM : nom + valeur sous le bouton (deux lignes)
+    r.removeFromBottom (ui::venom() ? juce::jmax (24, getHeight() * 2 / 9) : juce::jmax (14, getHeight() / 7));
     slider.setBounds (r);
 }
 
 void NeonKnob::paint (juce::Graphics& g)
 {
+    if (ui::venom())
+    {
+        auto r = getLocalBounds().removeFromBottom (juce::jmax (24, getHeight() * 2 / 9));
+        const float lh = (float) r.getHeight() * 0.5f;
+        g.setColour (ui::text.withAlpha (0.9f));
+        g.setFont (ui::font (juce::jlimit (8.f, 14.f, lh * 0.82f)));
+        g.drawFittedText (ui::lower (title), r.removeFromTop ((int) lh), juce::Justification::centredBottom, 1, 0.75f);
+        g.setColour (ui::dim);
+        g.setFont (ui::font (juce::jlimit (7.5f, 12.f, lh * 0.7f)));
+        g.drawFittedText (ui::lower (slider.getTextFromValue (slider.getValue())), r, juce::Justification::centredTop, 1, 0.75f);
+        return;
+    }
     const int lh = juce::jmax (14, getHeight() / 7);
     auto r = getLocalBounds().removeFromBottom (lh);
     g.setColour (ui::text.withAlpha (0.78f));
-    g.setFont (ui::font (juce::jlimit (8.f, 14.f, (float) lh * 0.72f), true, 0.16f));
-    g.drawFittedText (title, r, juce::Justification::centred, 1, 0.7f);
+    g.setFont (ui::asc() ? ui::serif (juce::jlimit (8.f, 15.f, (float) lh * 0.78f), false, 0.24f)
+                         : ui::font (juce::jlimit (8.f, 14.f, (float) lh * 0.72f), true, 0.16f));
+    g.drawFittedText (ui::lower (title), r, juce::Justification::centred, 1, 0.7f);
 }
 
 Segmented::Segmented (juce::AudioProcessorValueTreeState& s, const juce::String& id, juce::Colour c,
@@ -511,7 +658,7 @@ void Scope::paint (juce::Graphics& g)
     auto top = r.reduced (14.f * s, 10.f * s).removeFromTop (16.f * s);
     g.setFont (ui::font (12.f * s, true, 0.1f));
     g.setColour (lastGr < -0.05f ? ui::red : ui::dim);
-    g.drawText ("GR " + String (lastGr, 1) + " dB", top, Justification::centredRight);
+    g.drawText (ui::vt ("GR ") + String (lastGr, 1) + " dB", top, Justification::centredRight);
 }
 
 //==============================================================================
@@ -753,12 +900,12 @@ void Spectrum::paint (juce::Graphics& g)
             Path d; d.addPolygon (c, 4, rr, 0.f);
             g.fillPath (d);
             g.setFont (ui::font (9.5f * s, true));
-            g.drawText ("DYN " + n + "  " + String (P ("dynRange" + n), 1) + " dB  (" + String (proc.dynGain[(size_t) f].load(), 1) + ")",
+            g.drawText (ui::vt ("DYN ") + n + "  " + String (P ("dynRange" + n), 1) + " dB  (" + String (proc.dynGain[(size_t) f].load(), 1) + ")",
                         Rectangle<float> (c.x - 70.f * s, c.y + 8.f * s, 140.f * s, 12.f * s), Justification::centred);
         }
         g.setColour (ui::dim);
         g.setFont (ui::font (9.f * s, true));
-        g.drawText (ui::tr ("points : glisser = seuil · molette = ratio / Q · double-clic = bypass · double-clic dans le vide = bande dynamique"),
+        g.drawText (ui::en ("points : glisser = seuil · molette = ratio / Q · double-clic = bypass · double-clic dans le vide = bande dynamique"),
                     Rectangle<float> (plot.getX() + 4.f, plot.getY() + 2.f, plot.getWidth() - 8.f, 12.f), Justification::centredLeft);
     };
     // Silence : rien a afficher (on ne dessine pas de courbe "plancher")
@@ -766,7 +913,7 @@ void Spectrum::paint (juce::Graphics& g)
     {
         g.setColour (ui::dim.withAlpha (0.7f));
         g.setFont (ui::font (11.f * s, true, 0.3f));
-        g.drawText (ui::tr ("AUCUN SIGNAL"), plot, Justification::centred);
+        g.drawText (ui::en ("AUCUN SIGNAL"), plot, Justification::centred);
         drawBands();
         return;
     }
@@ -814,7 +961,7 @@ void Spectrum::paint (juce::Graphics& g)
     if (deltaOn)
     {
         g.setColour (ui::red);
-        g.drawText (ui::tr ("DELTA : ce que ravenn ajoute ou enlève, à volume égal"), lg, Justification::centredRight);
+        g.drawText (ui::en ("DELTA : ce que ravenn ajoute ou enlève, à volume égal"), lg, Justification::centredRight);
     }
     else
     {
@@ -1074,15 +1221,15 @@ void StereoView::paint (juce::Graphics& g)
             g.drawVerticalLine ((int) jlimit (bar.getX(), bar.getRight() - 1.f, x), bar.getY(), bar.getY() + (v == 0.f ? bar.getHeight() : 3.f * s));
         }
         g.setFont (ui::font (7.5f * s, true));
-        g.drawText ("-1", bar.withWidth (14.f * s).translated (1.f, 0), Justification::centredLeft);
-        g.drawText ("+1", bar.withTrimmedLeft (bar.getWidth() - 16.f * s).translated (-2.f, 0), Justification::centredRight);
+        g.drawText (ui::vt ("-1"), bar.withWidth (14.f * s).translated (1.f, 0), Justification::centredLeft);
+        g.drawText (ui::vt ("+1"), bar.withTrimmedLeft (bar.getWidth() - 16.f * s).translated (-2.f, 0), Justification::centredRight);
         auto txt = foot;
         g.setFont (ui::font (8.f * s, true));
         g.setColour (corrDisp < 0.f ? ui::red : ui::text);
-        g.drawText ("CORR " + String (corrDisp, 2) + (corrDisp < 0.f ? "  PHASE !" : corrDisp > 0.95f ? "  MONO" : ""),
+        g.drawText (ui::vt ("CORR ") + String (corrDisp, 2) + (corrDisp < 0.f ? "  PHASE !" : corrDisp > 0.95f ? "  MONO" : ""),
                     txt, Justification::centredLeft);
         g.setColour (ui::text);
-        g.drawText ("S/M " + String (widthDisp, 1) + " dB", txt, Justification::centredRight);
+        g.drawText (ui::vt ("S/M ") + String (widthDisp, 1) + " dB", txt, Justification::centredRight);
     }
 
     if (mode == 1) paintCloud (g, a, s);
@@ -1178,8 +1325,8 @@ void StereoView::paintCloud (juce::Graphics& g, juce::Rectangle<float> a, float 
     axis (1.15f, 0, 0, "S +", ui::dim);
     axis (-1.15f, 0, 0, "S -", ui::dim);
     axis (0, 1.15f, 0, "M", ui::cyan);
-    axis (0, 0, 1.2f, ui::tr ("ancien"), ui::dim);
-    axis (0, 0, -1.2f, ui::tr ("maintenant"), ui::text);
+    axis (0, 0, 1.2f, juce::String ("a moment ago"), ui::dim);
+    axis (0, 0, -1.2f, juce::String ("live"), ui::text);
 
     const int w0 = proc.specWrite.load (std::memory_order_acquire);
     constexpr int N = 1536, R = 8192;
@@ -1203,7 +1350,7 @@ void StereoView::paintCloud (juce::Graphics& g, juce::Rectangle<float> a, float 
     }
     g.setColour (ui::dim);
     g.setFont (ui::font (7.f * s, true));
-    g.drawText (ui::tr ("glisse pour tourner"), a.removeFromBottom (9.f * s), Justification::centred);
+    g.drawText (ui::en ("glisse pour tourner"), a.removeFromBottom (9.f * s), Justification::centred);
 }
 
 void StereoView::paintWaterfall (juce::Graphics& g, juce::Rectangle<float> a, float s)
@@ -1214,13 +1361,13 @@ void StereoView::paintWaterfall (juce::Graphics& g, juce::Rectangle<float> a, fl
     {
         g.setFont (ui::font (7.f * s, true));
         g.setColour (ui::dim);
-        g.drawText ("MONO", leg.removeFromLeft (26.f * s), Justification::centredLeft);
+        g.drawText (ui::vt ("MONO"), leg.removeFromLeft (26.f * s), Justification::centredLeft);
         auto gb = leg.removeFromLeft (46.f * s).reduced (0, 2.5f * s);
         g.setGradientFill (ColourGradient (ui::violet, gb.getX(), 0, Colours::white, gb.getRight(), 0, false));
         g.fillRect (gb);
         g.setColour (ui::dim);
-        g.drawText (ui::tr ("LARGE"), leg.removeFromLeft (30.f * s).translated (3.f * s, 0), Justification::centredLeft);
-        g.drawText (ui::tr ("temps ↗"), leg, Justification::centredRight);
+        g.drawText (ui::en ("LARGE"), leg.removeFromLeft (30.f * s).translated (3.f * s, 0), Justification::centredLeft);
+        g.drawText (ui::en ("temps ↗"), leg, Justification::centredRight);
     }
     a.removeFromTop (2.f * s);
     auto freqRow = a.removeFromBottom (9.f * s);
@@ -1301,12 +1448,12 @@ void LimiterView::paint (juce::Graphics& g)
     const float yc = yOf (ceilDb);
     g.drawHorizontalLine ((int) yc, plot.getX(), plot.getRight());
     g.setFont (ui::font (9.f, true));
-    g.drawText ("CEILING " + String (ceilDb, 1), Rectangle<float> (plot.getRight() - 90.f, yc + 1.f, 88.f, 12.f), Justification::centredRight);
+    g.drawText (ui::vt ("CEILING ") + String (ceilDb, 1), Rectangle<float> (plot.getRight() - 90.f, yc + 1.f, 88.f, 12.f), Justification::centredRight);
     g.setColour (ui::dim);
     for (float db : { -6.f, -12.f, -18.f })
         g.drawText (String ((int) db), Rectangle<float> (plot.getX() + 2.f, yOf (db) - 6.f, 30.f, 12.f), Justification::centredLeft);
     g.setColour (ui::text.withAlpha (0.8f));
-    g.drawText ("ENTREE + REDUCTION", plot.removeFromTop (12.f), Justification::centredLeft);
+    g.drawText (ui::vt ("ENTREE + REDUCTION"), plot.removeFromTop (12.f), Justification::centredLeft);
 }
 
 //==============================================================================
@@ -1374,7 +1521,7 @@ void MeterColumn::paint (juce::Graphics& g)
         auto r = line (19);
         g.setFont (ui::font (11.f * s, true, 0.12f));
         g.setColour (ui::dim);
-        g.drawText (name, r, Justification::centredLeft);
+        g.drawText (ui::vt (name), r, Justification::centredLeft);
         g.setFont (ui::font (12.5f * s, true));
         g.setColour (vc);
         g.drawText (value, r, Justification::centredRight);
@@ -1387,7 +1534,7 @@ void MeterColumn::paint (juce::Graphics& g)
     g.drawText (fmt (lufsS), big, Justification::centred);
     g.setColour (ui::dim);
     g.setFont (ui::font (9.5f * s, true, 0.3f));
-    g.drawText ("LUFS SHORT-TERM", line (14), Justification::centred);
+    g.drawText (ui::vt ("LUFS SHORT-TERM"), line (14), Justification::centred);
     line (6);
     row ("MOMENTARY", fmt (lufsM), ui::text);
     row ("INTEGRATED", fmt (lufsI), ui::text);
@@ -1489,7 +1636,7 @@ void AutoMasterPanel::timerCallback()
     const bool running = st == RavennProcessor::amListening || st == RavennProcessor::amAnalyzed
                       || st == RavennProcessor::amRefining || st == RavennProcessor::amRefined;
 
-    goBtn.setButtonText (running ? tr ("ANNULER") : (st == RavennProcessor::amDone ? tr ("RELANCER") : juce::String ("AUTO MASTER")));
+    goBtn.setButtonText (running ? ui::en ("ANNULER") : (st == RavennProcessor::amDone ? ui::en ("RELANCER") : juce::String ("AUTO MASTER")));
     goBtn.setToggleState (true, juce::dontSendNotification);
 
     const bool refTarget = (int) proc.apvts.getRawParameterValue ("amTarget")->load() == 8;
@@ -1691,7 +1838,7 @@ void MultibandPage::paint (juce::Graphics& g)
     const float x2 = proc.apvts.getRawParameterValue ("mbX2")->load();
     const float x3 = proc.apvts.getRawParameterValue ("mbX3")->load();
     auto hzs = [] (float f) { f = (float) std::round (f); return f >= 995.f ? String (f / 1000.f, 1) + "k" : String ((int) f); };
-    const String names[4] = { "LOW", "LOW MID", "HIGH MID", "HIGH" };
+    const String names[4] = { ui::vt ("LOW"), ui::vt ("LOW MID"), ui::vt ("HIGH MID"), ui::vt ("HIGH") };
     const String ranges[4] = { "< " + hzs (x1) + " Hz", hzs (x1) + " - " + hzs (x2) + " Hz", hzs (x2) + " - " + hzs (x3) + " Hz", "> " + hzs (x3) + " Hz" };
 
     for (int k = 0; k < 4; ++k)
@@ -1733,7 +1880,7 @@ void MultibandPage::paint (juce::Graphics& g)
         const float gdb = proc.dynGain[(size_t) k].load();
         g.setFont (ui::font (11.f * s, true, 0.25f));
         g.setColour (ui::text);
-        g.drawText ("BAND " + String (k + 1), r, Justification::centredLeft);
+        g.drawText (ui::vt ("BAND ") + String (k + 1), r, Justification::centredLeft);
         g.setColour (std::abs (gdb) > 0.05f ? ui::cyan : ui::dim);
         g.drawText ((gdb > 0 ? "+" : "") + String (gdb, 1) + " dB", r, Justification::centredRight);
     }
@@ -1742,13 +1889,13 @@ void MultibandPage::paint (juce::Graphics& g)
     {
         g.setColour (ui::green);
         g.setFont (ui::font (10.f * s, true));
-        g.drawText ("AUTO " + String (proc.mbAutoDb.load(), 1) + " dB", mbPanel.toFloat().reduced (14.f * s, 10.f * s).removeFromTop (16.f * s),
+        g.drawText (ui::vt ("AUTO ") + String (proc.mbAutoDb.load(), 1) + " dB", mbPanel.toFloat().reduced (14.f * s, 10.f * s).removeFromTop (16.f * s),
                     Justification::centredRight);
     }
     auto help = dynPanel.toFloat().reduced (16.f * s, 10.f * s).removeFromBottom (44.f * s);
     g.setColour (ui::dim);
     g.setFont (ui::font (10.f * s));
-    g.drawFittedText (tr ("Bandes libres : n'agissent que quand leur zone dépasse le seuil (de-esser, résonance, boue)."),
+    g.drawFittedText (ui::en ("Bandes libres : n'agissent que quand leur zone dépasse le seuil (de-esser, résonance, boue)."),
                       help.toNearestInt(), Justification::bottomLeft, 3, 0.85f);
 }
 
@@ -1850,10 +1997,10 @@ void DeEsserView::paint (juce::Graphics& g)
     g.setColour (ui::amber);
     g.drawHorizontalLine ((int) yOf (th), p.getX(), p.getRight());
     g.setFont (ui::font (9.f, true));
-    g.drawText ("THRESHOLD " + String (th, 1) + " dB", Rectangle<float> (p.getRight() - 140.f, yOf (th) - 12.f, 136.f, 11.f), Justification::centredRight);
+    g.drawText (ui::vt ("THRESHOLD ") + String (th, 1) + " dB", Rectangle<float> (p.getRight() - 140.f, yOf (th) - 12.f, 136.f, 11.f), Justification::centredRight);
     g.setColour (ui::text.withAlpha (0.85f));
     const float fr = proc.dsFreqNow.load();
-    g.drawText (ui::tr ("SIFFLANTES") + "  " + String (fr / 1000.f, 1) + " kHz", p.removeFromTop (12.f), Justification::centredLeft);
+    g.drawText (ui::en ("SIFFLANTES") + "  " + String (fr / 1000.f, 1) + " kHz", p.removeFromTop (12.f), Justification::centredLeft);
 }
 
 void ClipGauge::timerCallback()
@@ -1910,7 +2057,7 @@ void ClipGauge::paint (juce::Graphics& g)
     g.drawText (String (needle, 1) + " dB", info.removeFromTop (26.f * s), Justification::centredLeft);
     g.setColour (ui::dim);
     g.setFont (ui::font (jmin (8.5f * s, info.getWidth() / 9.f), true, 0.1f));
-    g.drawFittedText (ui::tr ("RÉDUCTION DU CLIPPER"), info.removeFromTop (24.f * s).toNearestInt(), Justification::centredLeft, 2, 0.8f);
+    g.drawFittedText (ui::en ("RÉDUCTION DU CLIPPER"), info.removeFromTop (24.f * s).toNearestInt(), Justification::centredLeft, 2, 0.8f);
     info.removeFromTop (8.f * s);
     const float act = jlimit (0.f, 1.f, proc.clipActivity.load());
     auto bar = info.removeFromTop (8.f * s);
@@ -1919,7 +2066,7 @@ void ClipGauge::paint (juce::Graphics& g)
     g.setColour (act > 0.08f ? ui::red : ui::cyan);
     g.fillRect (bar.withWidth (bar.getWidth() * jmin (1.f, act * 5.f)));
     g.setColour (ui::dim);
-    g.drawFittedText (ui::tr ("ACTIVITÉ ") + String (act * 100.f, 1) + " %", info.removeFromTop (14.f * s).toNearestInt(), Justification::centredLeft, 1, 0.75f);
+    g.drawFittedText (ui::en ("ACTIVITÉ ") + String (act * 100.f, 1) + " %", info.removeFromTop (14.f * s).toNearestInt(), Justification::centredLeft, 1, 0.75f);
 }
 
 void GlueMeter::timerCallback()
@@ -1952,7 +2099,7 @@ void GlueMeter::paint (juce::Graphics& g)
         g.drawText (String ((int) -db), Rectangle<float> (pt.x - 14.f, pt.y - 7.f, 28.f, 14.f), Justification::centred);
     }
     g.setColour (ui::dim);
-    g.drawText (ui::tr ("RÉDUCTION DE GAIN (dB)"), Rectangle<float> (r.getX(), c.y - rad * 0.45f, r.getWidth(), 14.f), Justification::centred);
+    g.drawText (ui::en ("RÉDUCTION DE GAIN (dB)"), Rectangle<float> (r.getX(), c.y - rad * 0.45f, r.getWidth(), 14.f), Justification::centred);
     const auto tip = c.getPointOnCircumference (rad - 4.f, angOf (needle));
     g.setColour (Colours::black.withAlpha (0.5f));
     g.drawLine ({ c.translated (2.f, 2.f), tip.translated (2.f, 2.f) }, 2.5f);
@@ -1975,6 +2122,36 @@ void VhsInfo::paint (juce::Graphics& g)
 {
     using namespace juce;
     auto r = getLocalBounds().toFloat();
+    // 2.3 : une seule aide, simple, dans tous les styles (plus de REC / PLAY)
+    if (true)
+    {
+        // une ligne d aide sobre (nom en accent, valeur, explication), en minuscules
+        auto a = r.reduced (4.f, 0.f).withTrimmedRight ((float) langBtn.getWidth() + 8.f);
+        const float h = r.getHeight();
+        if (title.isEmpty() && text.isEmpty())
+        {
+            g.setColour (ui::dim);
+            g.setFont (ui::font (h * 0.38f));
+            g.drawText (ui::en ("survole un réglage pour voir à quoi il sert"), a, Justification::centredLeft);
+            return;
+        }
+        g.setFont (ui::font (h * 0.4f));
+        g.setColour (ui::violet);
+        const auto t = ui::lower (title);
+        const float tw = GlyphArrangement::getStringWidth (g.getCurrentFont(), t) + 12.f;
+        g.drawText (t, a.removeFromLeft (tw), Justification::centredLeft);
+        if (value.isNotEmpty())
+        {
+            g.setColour (ui::text);
+            const auto v = ui::lower (value);
+            const float vw = GlyphArrangement::getStringWidth (g.getCurrentFont(), v) + 16.f;
+            g.drawText (v, a.removeFromLeft (vw), Justification::centredLeft);
+        }
+        g.setColour (ui::dim);
+        g.setFont (ui::font (h * 0.34f));
+        g.drawFittedText (ui::lower (text), a.toNearestInt(), Justification::centredLeft, 1, 0.6f);
+        return;
+    }
     // ecran : noir bleute, lignes de balayage, grain qui bouge, legere derive des couleurs
     g.setGradientFill (ColourGradient (Colour (0xff06101c), r.getCentreX(), r.getCentreY(), Colour (0xff010204), r.getX(), r.getY(), true));
     g.fillRoundedRectangle (r, 6.f);
@@ -2037,11 +2214,11 @@ StemDialog::StemDialog (RavennProcessor& p) : proc (p)
     make (styleBtns, styles, 6, style);
     make (intBtns, ints, 3, intensity);
     select (typeBtns, type); select (styleBtns, style); select (intBtns, intensity);
-    goBtn.setButtonText (ui::tr ("ANALYSER ET RÉGLER"));
+    goBtn.setButtonText (ui::en ("ANALYSER ET RÉGLER"));
     goBtn.setColour (juce::TextButton::buttonOnColourId, ui::violet);
     goBtn.setToggleState (true, juce::dontSendNotification);
     goBtn.onClick = [this] { proc.startAutoStem (type, style, intensity); if (onClose) onClose(); };
-    cancelBtn.setButtonText (ui::tr ("ANNULER"));
+    cancelBtn.setButtonText (ui::en ("ANNULER"));
     cancelBtn.onClick = [this] { if (onClose) onClose(); };
     addAndMakeVisible (goBtn); addAndMakeVisible (cancelBtn);
 }
@@ -2093,16 +2270,16 @@ void StemDialog::paint (juce::Graphics& g)
     lbl (intBtns, ui::tr ("3. QUELLE INTENSITÉ ?"));
     g.setColour (ui::dim);
     g.setFont (ui::font (10.5f * s));
-    g.drawFittedText (ui::tr ("Lance la lecture de la piste, puis clique : ravenn écoute 6 s et règle les modules adaptés (le volume de la piste est conservé). Tout est annulable avec UNDO."),
+    g.drawFittedText (ui::en ("Lance la lecture de la piste, puis clique : ravenn écoute 6 s et règle les modules adaptés (le volume de la piste est conservé). Tout est annulable avec UNDO."),
                       juce::Rectangle<int> (panel.getX() + juce::roundToInt (24 * s), goBtn.getY() - juce::roundToInt (48 * s), panel.getWidth() - juce::roundToInt (48 * s), juce::roundToInt (40 * s)),
                       juce::Justification::bottomLeft, 2, 0.9f);
 }
 
 ChangesOverlay::ChangesOverlay (RavennProcessor& p) : proc (p)
 {
-    closeBtn.setButtonText (ui::tr ("FERMER"));
+    closeBtn.setButtonText (ui::en ("FERMER"));
     closeBtn.onClick = [this] { if (onClose) onClose(); };
-    saveBtn.setButtonText (ui::tr ("ENREGISTRER COMME PRESET"));
+    saveBtn.setButtonText (ui::en ("ENREGISTRER COMME PRESET"));
     saveBtn.onClick = [this] { if (onSave) onSave(); };
     addAndMakeVisible (closeBtn); addAndMakeVisible (saveBtn);
     view.setViewedComponent (&list, false);
@@ -2157,7 +2334,7 @@ void ChangesOverlay::List::paint (juce::Graphics& g)
     {
         g.setColour (ui::dim);
         g.setFont (ui::font (13.f));
-        g.drawText (ui::tr ("Aucun changement enregistré : lance d'abord AUTO MASTER, AUTO STEM ou MATCH REFERENCE."), getLocalBounds(), Justification::centred);
+        g.drawText (ui::en ("Aucun changement enregistré : lance d'abord AUTO MASTER, AUTO STEM ou MATCH REFERENCE."), getLocalBounds(), Justification::centred);
     }
 }
 
@@ -2169,7 +2346,7 @@ void ChangesOverlay::paint (juce::Graphics& g)
     drawPanelTitle (g, panel.toFloat(), "CHANGES", ui::cyan, s);
     g.setColour (ui::dim);
     g.setFont (ui::font (11.f * s, true));
-    g.drawText (juce::String (list.items.size()) + ui::tr (" réglages modifiés · avant → après · tout est annulable avec UNDO"),
+    g.drawText (juce::String (list.items.size()) + ui::en (" réglages modifiés · avant → après · tout est annulable avec UNDO"),
                 panel.reduced (juce::roundToInt (20 * s)).withTrimmedTop (juce::roundToInt (30 * s)).removeFromTop (juce::roundToInt (20 * s)),
                 juce::Justification::centredLeft);
 }
@@ -2189,8 +2366,8 @@ PresetBrowser::PresetBrowser (RavennProcessor& p) : proc (p)
     importBtn.onClick = [this] { if (onImport) onImport(); };
     folderBtn.onClick = [this] { proc.presets.openFolder(); };
     exportBtn.onClick = [this] { if (onExport) onExport(); };
-    closeBtn.setButtonText (ui::tr ("FERMER"));
-    folderBtn.setButtonText (ui::tr ("DOSSIER"));
+    closeBtn.setButtonText (ui::en ("FERMER"));
+    folderBtn.setButtonText (ui::en ("DOSSIER"));
     exportBtn.setTooltip (ui::tr ("Exporte le réglage actuel dans un fichier .rvn, où tu veux (pour le partager)."));
     for (auto* b : { &closeBtn, &saveBtn, &importBtn, &folderBtn, &exportBtn }) addAndMakeVisible (b);
     closeBtn.setColour (juce::TextButton::buttonOnColourId, ui::cyan);
@@ -2207,7 +2384,7 @@ void PresetBrowser::syncSelection()
 void PresetBrowser::refresh()
 {
     catBtns.clear();
-    juce::StringArray cats { "TOUS" };
+    juce::StringArray cats { "all" };
     for (auto& [c, names] : proc.presets.getFactoryByCategory()) cats.add (c);
     if (! proc.presets.getUserNames().isEmpty()) cats.add ("MES PRESETS");
     for (auto& c : cats)
@@ -2228,7 +2405,7 @@ void PresetBrowser::rebuildTiles()
     const auto q = search.getText().trim().toLowerCase();
     auto addTile = [&] (const juce::String& name, const juce::String& cat)
     {
-        if (category != "TOUS" && category != cat) return;
+        if (category != "all" && category != cat) return;
         if (q.isNotEmpty() && ! name.toLowerCase().contains (q)) return;
         auto* b = tiles.add (new juce::TextButton (name));
         b->setColour (juce::TextButton::buttonOnColourId, ui::cyan);
@@ -2283,7 +2460,7 @@ void PresetBrowser::paint (juce::Graphics& g)
     {
         g.setColour (ui::dim);
         g.setFont (ui::font (13.f * s));
-        g.drawText (ui::tr ("Aucun preset ne correspond."), tileArea, juce::Justification::centredTop);
+        g.drawText (ui::en ("Aucun preset ne correspond."), tileArea, juce::Justification::centredTop);
     }
 }
 
@@ -2311,8 +2488,8 @@ namespace
 
 RavennEditor::RavennEditor (RavennProcessor& p)
     : AudioProcessorEditor ((ui::loadAppearance(), p)), proc (p),
-      mouth    (p.apvts, "mouth",    "TALON",      ui::red,    tr ("TALON : la griffe. Saturation à harmoniques paires qui épaissit le son et mord plus fort quand tu montes l'entrée.")),
-      mask     (p.apvts, "mask",     "WINGS",      ui::violet, tr ("WINGS : les ailes s'ouvrent. Ouvre les côtés dans la bande choisie (jusqu'à +7 dB) et ajoute une vraie largeur décorrélée qui s'annule en mono. Démasquage : plus le centre est chargé (voix, kick, basse), plus les côtés s'écartent. Garde mono : jamais plus de 90 % du centre, un son mono reste mono.")),
+      mouth    (p.apvts, "talon",    "TALON",      ui::red,    tr ("TALON : la griffe. Saturation à harmoniques paires qui épaissit le son et mord plus fort quand tu montes l'entrée.")),
+      mask     (p.apvts, "wings",     "WINGS",      ui::violet, tr ("WINGS : les ailes s'ouvrent. Ouvre les côtés dans la bande choisie (jusqu'à +7 dB) et ajoute une vraie largeur décorrélée qui s'annule en mono. Démasquage : plus le centre est chargé (voix, kick, basse), plus les côtés s'écartent. Garde mono : jamais plus de 90 % du centre, un son mono reste mono.")),
       depth    (p.apvts, "depth",    "BASS DEPTH", ui::pink,   tr ("Profondeur des basses : harmoniques des graves + bosse de sub à 55 Hz.")),
       analog   (p.apvts, "analog",   "ANALOG",     ui::amber,  tr ("Feeling analogique (transfo, aigus adoucis, saturation, crosstalk) sans aucun bruit.")),
       in       (p.apvts, "in",       "IN",         ui::cyan,   tr ("Gain d'entrée. Tout le reste réagit à ce que tu envoies.")),
@@ -2384,7 +2561,7 @@ RavennEditor::RavennEditor (RavennProcessor& p)
       glueThr  (p.apvts, "glueThr",  "THRESHOLD",  ui::red,    tr ("Seuil du glue : 1 à 4 dB de réduction suffisent pour souder le mix.")),
       glueMakeup(p.apvts,"glueMakeup","MAKEUP",    ui::cyan,   tr ("Rattrape le volume perdu par la compression.")),
       glueMix  (p.apvts, "glueMix",  "MIX",        ui::cyan,   tr ("Compression parallèle : mélange avec le signal non compressé.")),
-      maskBand  (p.apvts, "maskBand",  ui::violet, tr ("MID 70 Hz-1,1 kHz · HI MID 600 Hz-2,6 kHz · HIGH > 1,5 kHz · FULL > 130 Hz")),
+      maskBand  (p.apvts, "wingsBand",  ui::violet, tr ("MID 70 Hz-1,1 kHz · HI MID 600 Hz-2,6 kHz · HIGH > 1,5 kHz · FULL > 130 Hz")),
       clipShape (p.apvts, "clipShape", ui::red,    tr ("HARD = net · SOFT = genou doux · TUBE = saturation à lampe"), { "HARD", "SOFT", "TUBE" }),
       clipBand  (p.apvts, "clipBand",  ui::red,    tr ("FULL = tout · LOW < 200 Hz · MID 200 Hz-4 kHz · HIGH > 4 kHz"), { "FULL", "LOW", "MID", "HI" }),
       eqPos     (p.apvts, "eqPos",     ui::cyan,   tr ("PRE = EQ avant la saturation · POST = après le clipper")),
@@ -2438,7 +2615,15 @@ RavennEditor::RavennEditor (RavennProcessor& p)
       charAmt3k (p.apvts, "charAmt3", "AMT 3", ui::amber, tr ("Quantité du slot 3.")),
       liquidOn (p.apvts, "liquidOn", "LIQUID", ui::cyan, tr ("LIQUID : le son fond comme une bande chaude. Délai modulé lent et organique (gauche et droite en sens opposé), phaser doux et aigus qui respirent. Le niveau reste constant.")),
       liquidAmt (p.apvts, "liquid", "LIQUID", ui::cyan, tr ("Quantité de LIQUID : profondeur de l'ondulation et part d'effet.")),
-      safeGain (p.apvts, "safeGain", "SAFE GAIN", ui::green, tr ("SAFE GAIN : les modules de couleur (TALON, BASS DEPTH, AIR, saturation, rack…) gardent leur caractère mais ne font plus monter le niveau dans le clipper. Ça évite que tout sature dès qu'on monte un réglage. Seuls IN et CLIPPER décident de la densité."))
+      safeGain (p.apvts, "safeGain", "SAFE GAIN", ui::green, tr ("SAFE GAIN : les modules de couleur (TALON, BASS DEPTH, AIR, saturation, rack…) gardent leur caractère mais ne font plus monter le niveau dans le clipper. Ça évite que tout sature dès qu'on monte un réglage. Seuls IN et CLIPPER décident de la densité.")),
+      orb (p),
+      homeTalon (p.apvts, "talon", "TALON", ui::violet, tr ("TALON : mordant en harmoniques paires.")),
+      homeWings (p.apvts, "wings", "WINGS", ui::violet, tr ("WINGS : ouvre les côtés en démasquant.")),
+      homeGlue (p.apvts, "glueAmt", "GLUE", ui::violet, tr ("GLUE : colle le mix comme un compresseur de bus. 0 = rien, plus tu montes, plus ça se tient ensemble.")),
+      homeKick (p.apvts, "kick", "KICK", ui::violet, tr ("KICK PRESENCE : pousse le corps et le clic du kick seulement quand il frappe ; la basse et la voix ne bougent pas.")),
+      homeWave (p),
+      pmbView (p),
+      limCharSeg (p.apvts, "limChar", ui::cyan, tr ("Caractère voulu pour AUTO LIMIT : clean (transparent), punchy (le kick passe), warm (chaud), clip (agressif), loud (dense)."))
 {
     setLookAndFeel (&lnf);
 
@@ -2470,7 +2655,12 @@ RavennEditor::RavennEditor (RavennProcessor& p)
         place (*c, 3);
     for (auto* c : std::initializer_list<juce::Component*> { &scDepth, &refMatch, &refImportBtn, &refClearBtn })
         place (*c, 4);
-    place (mbPage, 5);
+    place (pmbView, 5);   // 2.3 : bandes libres a la place de l ancien 4 bandes
+    place (limCharSeg, 3); place (autoLimitBtn, 3);
+    autoLimitBtn.setButtonText ("auto limit");
+    autoLimitBtn.setColour (juce::TextButton::buttonOnColourId, ui::cyan);
+    autoLimitBtn.setTooltip (tr ("AUTO LIMIT : règle le limiteur (style, attaque, release, lookahead, soft clip) selon le caractère choisi à gauche et la dynamique de ton morceau. Une seule étape d’undo."));
+    autoLimitBtn.onClick = [this] { proc.autoLimit(); moment(); };
     for (auto* c : std::initializer_list<juce::Component*> { &stabilize, &specRes, &specSpeed, &specTarget, &specCut,
                                                             &dsFreq, &dsThr, &dsRange, &dsListen, &dsAuto })
         place (*c, 6);
@@ -2493,13 +2683,16 @@ RavennEditor::RavennEditor (RavennProcessor& p)
     place (clipMSAmt, 0); place (postClip, 0); place (punchMode, 0); place (widthMode, 7);
     for (auto* c : std::initializer_list<juce::Component*> { &charType2b, &charType3b, &charAmt2k, &charAmt3k }) place (*c, 2);
     place (safeGain, 3); place (liquidOn, 2); place (liquidAmt, 2);
+    for (auto* c : std::initializer_list<juce::Component*> { &orb, &homeTalon, &homeWings, &homeGlue, &homeKick, &homeWave })
+        place (*c, homePage);
     addAndMakeVisible (outFader);
     addAndMakeVisible (appearanceBtn);
-    appearanceBtn.setButtonText (tr ("APPARENCE"));
+    appearanceBtn.setButtonText ("appearance");
     appearanceBtn.setTooltip (tr ("Thème, couleur d'accent, image de fond, style des potards, taille de la fenêtre et onglets affichés."));
     appearanceBtn.onClick = [this] { showAppearanceMenu(); };
-    mbPage.addAndMakeVisible (mbAutoBtn);
-    mbPage.addAndMakeVisible (mbResetBtn);
+    pmbView.addAndMakeVisible (mbAutoBtn);
+    pmbView.addAndMakeVisible (mbResetBtn);
+    pmbView.learnBtn = &mbAutoBtn; pmbView.resetBtn = &mbResetBtn;
     mbAutoBtn.setButtonText ("AUTO");
     mbAutoBtn.setColour (juce::TextButton::buttonOnColourId, ui::green);
     mbAutoBtn.setTooltip (tr ("Auto multibande : lance la lecture puis clique. ravenn écoute 5 s le niveau de chaque bande et règle seuils, ratios, attaques et relâchements pour tenir seulement les pointes. Une seule étape d'undo."));
@@ -2551,7 +2744,7 @@ RavennEditor::RavennEditor (RavennProcessor& p)
         auto* w = new juce::AlertWindow (tr ("Preset de voix"), tr ("Nom du preset :"), juce::MessageBoxIconType::NoIcon, this);
         w->addTextEditor ("name", {});
         w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
-        w->addButton (tr ("ANNULER"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->addButton (ui::en ("ANNULER"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
         juce::Component::SafePointer<RavennEditor> safe (this);
         w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int result)
         {
@@ -2690,9 +2883,9 @@ RavennEditor::RavennEditor (RavennProcessor& p)
         addAndMakeVisible (b);
     }
 
-    const char* tabNames[9] = { "CORE", "TONE", "STEREO", "SATURATION", "GLUE", "MULTIBAND", "SPECTRAL", "LIMITER", "VOICE & REF" };
-    const int tabPage[9] = { 0, 1, 7, 2, 8, 5, 6, 3, 4 };
-    for (int i = 0; i < 9; ++i)
+    const char* tabNames[10] = { "HOME", "CORE", "TONE", "STEREO", "SATURATION", "GLUE", "MULTIBAND", "SPECTRAL", "LIMITER", "VOICE & REF" };
+    const int tabPage[10] = { homePage, 0, 1, 7, 2, 8, 5, 6, 3, 4 };
+    for (int i = 0; i < 10; ++i)
     {
         auto* t = tabs.add (new juce::TextButton (tabNames[i]));
         t->setClickingTogglesState (false);
@@ -2717,7 +2910,7 @@ RavennEditor::RavennEditor (RavennProcessor& p)
     nextBtn.onClick = [this] { proc.presets.next(); };
     saveBtn.setButtonText ("SAVE");
     saveBtn.onClick = [this] { savePreset(); };
-    folderBtn.setButtonText ("DOSSIER");
+    folderBtn.setButtonText ("folder");
     folderBtn.setTooltip (tr ("Ouvre le dossier des presets (Documents/ravenn/Presets)"));
     folderBtn.onClick = [this] { proc.presets.openFolder(); };
     importBtn.setButtonText ("IMPORT");
@@ -2733,11 +2926,11 @@ RavennEditor::RavennEditor (RavennProcessor& p)
         const int cur = proc.getABSlot();
         const juce::String from = juce::String::charToString ((juce::juce_wchar) ('A' + cur));
         juce::PopupMenu m;
-        m.addSectionHeader (tr ("Copier ") + from + tr (" vers…"));
+        m.addSectionHeader ("copy " + from + " to");
         for (int i = 0; i < 4; ++i)
             if (i != cur) m.addItem (i + 1, juce::String::charToString ((juce::juce_wchar) ('A' + i)) + (proc.slotHasState (i) ? tr ("  (remplace)") : juce::String()));
         m.addSeparator();
-        m.addItem (10, tr ("Tous les autres slots"));
+        m.addItem (10, "all other slots");
         juce::Component::SafePointer<RavennEditor> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&copyBtn), [safe, cur] (int r)
         {
@@ -2756,12 +2949,12 @@ RavennEditor::RavennEditor (RavennProcessor& p)
     resetBtn.setTooltip (tr ("Remet TOUS les paramètres par défaut. Annulable avec UNDO, refaisable avec REDO."));
     resetBtn.onClick = [this] { proc.resetAllParameters(); };
 
-    refImportBtn.setButtonText (tr ("IMPORTER UNE RÉFÉRENCE"));
+    refImportBtn.setButtonText ("import a reference");
     refImportBtn.setColour (juce::TextButton::buttonOnColourId, ui::violet);
     refImportBtn.setToggleState (true, juce::dontSendNotification);
     refImportBtn.setTooltip (tr ("WAV, AIFF, FLAC, MP3… Tu peux aussi glisser-déposer le fichier n'importe où sur ravenn."));
     refImportBtn.onClick = [this] { importReference(); };
-    refClearBtn.setButtonText ("RETIRER");
+    refClearBtn.setButtonText ("remove");
     refClearBtn.onClick = [this] { proc.clearReference(); };
 
     panels = {
@@ -2777,18 +2970,18 @@ RavennEditor::RavennEditor (RavennProcessor& p)
         { "FRESH AIR",             ui::cyan,   1, {}, {} },
         { "STEREO",                ui::violet, 7, {}, {} },
         { "SPACE",                 ui::cyan,   1, {}, {} },
-        { "FATTEN",                ui::red,    2, {}, tr ("Écrase + sature. Le clipper et le limiteur rattrapent les pics.") },
-        { "SPECTRAL BALANCE",      ui::cyan,   6, {}, tr ("Équilibreur de spectre (~60 zones) : BALANCE ramène le grave / médium / aigu vers la courbe visée, RESONANCE creuse les pics étroits. Ajoute la latence d'une FFT quand il est actif.") },
-        { "DE-ESSER",              ui::red,    6, {}, tr ("Réduit les sifflantes au-dessus de FREQ. RANGE à 0 = coupé.") },
-        { "MULTIBAND SATURATION",  ui::red,    2, {}, tr ("Saturation 3 bandes, un style par bande. Le volume reste à peu près stable quand tu pousses le drive.") },
-        { "CHARACTER",             ui::amber,  2, {}, tr ("Bandes, consoles, transfo, vinyle. Le bruit n'existe que si tu montes CRACKLE.") },
-        { "LIMITER",               ui::cyan,   3, {}, tr ("Brickwall à anticipation, true peak, relâchement adaptatif.") },
-        { "OUTPUT",                ui::cyan,   3, {}, tr (helpDelta) },
+        { "FATTEN",                ui::red,    2, {}, ui::en ("Écrase + sature. Le clipper et le limiteur rattrapent les pics.") },
+        { "SPECTRAL BALANCE",      ui::cyan,   6, {}, ui::en ("Équilibreur de spectre (~60 zones) : BALANCE ramène le grave / médium / aigu vers la courbe visée, RESONANCE creuse les pics étroits. Ajoute la latence d'une FFT quand il est actif.") },
+        { "DE-ESSER",              ui::red,    6, {}, ui::en ("Réduit les sifflantes au-dessus de FREQ. RANGE à 0 = coupé.") },
+        { "MULTIBAND SATURATION",  ui::red,    2, {}, ui::en ("Saturation 3 bandes, un style par bande. Le volume reste à peu près stable quand tu pousses le drive.") },
+        { "CHARACTER",             ui::amber,  2, {}, ui::en ("Bandes, consoles, transfo, vinyle. Le bruit n'existe que si tu montes CRACKLE.") },
+        { "LIMITER",               ui::cyan,   3, {}, ui::en ("Brickwall à anticipation, true peak, relâchement adaptatif.") },
+        { "OUTPUT",                ui::cyan,   3, {}, ui::en (helpDelta) },
         { "VOICE SIDECHAIN",       ui::red,   4, {},
-          tr ("Envoie ta piste voix dans l'entrée sidechain de ravenn (sur la prod). La prod se creuse en temps réel "
+          ui::en ("Envoie ta piste voix dans l'entrée sidechain de ravenn (sur la prod). La prod se creuse en temps réel "
               "sur les fréquences où la voix chante (250 Hz à 8 kHz), comme un ducking fréquentiel.") },
         { "REFERENCE",             ui::amber,  4, {},
-          tr ("Importe un mix ou un master de référence. Choisis la cible REFERENCE dans l'auto master : il vise son "
+          ui::en ("Importe un mix ou un master de référence. Choisis la cible REFERENCE dans l'auto master : il vise son "
               "loudness, recopie son équilibre par octave (EQ MATCH) et sa largeur stéréo.") },
     };
 
@@ -2809,15 +3002,105 @@ RavennEditor::RavennEditor (RavennProcessor& p)
         c->setFixedAspectRatio ((double) baseW / (double) baseH);
     setSize (juce::roundToInt (baseW * juce::jlimit (0.75f, 1.5f, ui::appearance.scale)), juce::roundToInt (baseH * juce::jlimit (0.75f, 1.5f, ui::appearance.scale)));
 
-    setPage (0);
+    // 2.3b : interface allegee. Ces reglages restent (compatibilite des presets) mais quittent l ecran.
+    for (auto* c : std::initializer_list<juce::Component*> { &analog, &air, &voiceFocus, &depth3dFreq, &depth3dHi, &spaceLow, &noLatency })
+    {
+        for (auto& pr : pageOf) if (pr.first == c) pr.second = -1;
+        c->setVisible (false);
+    }
+    for (auto& pr : pageOf) if (pr.first == &body) pr.second = 2;   // BODY rejoint le rack (CHARACTER)
+    // 2.3 : undo / redo = fleches dessinees
+    undoBtn.setButtonText ({}); undoBtn.getProperties().set ("icon", "undo");
+    redoBtn.setButtonText ({}); redoBtn.getProperties().set ("icon", "redo");
+    addMouseListener (&hoverFx, true);
+    addChildComponent (about);
+
+    setPage (ui::venom() ? homePage : 0);
     refreshPresets();
+
+    // 2.3 : lecture / pause du DAW (barre d'espace) meme quand ravenn est au premier plan :
+    // aucun element ne garde le clavier (sauf les champs de texte), les touches vont a l'hote
+    std::function<void (juce::Component&)> noFocus = [&] (juce::Component& c)
+    {
+        if (dynamic_cast<juce::TextEditor*> (&c) == nullptr)
+        {
+            c.setWantsKeyboardFocus (false);
+            c.setMouseClickGrabsKeyboardFocus (false);
+        }
+        for (auto* ch : c.getChildren()) noFocus (*ch);
+    };
+    noFocus (*this);
     timerCallback();
     startTimerHz (10);
 }
 
 RavennEditor::~RavennEditor()
 {
+    removeMouseListener (&hoverFx);
     setLookAndFeel (nullptr);
+}
+
+//==============================================================================
+// 2.3 : sensations sobres
+void RavennEditor::fadePage (float fromAlpha, int ms)
+{
+    auto& anim = juce::Desktop::getInstance().getAnimator();
+    for (auto& [c, p] : pageOf)
+        if (p == page && c->isVisible())
+        {
+            c->setAlpha (fromAlpha);
+            anim.animateComponent (c, c->getBounds(), 1.f, ms, false, 1.0, 1.0);
+        }
+}
+
+void RavennEditor::moment()
+{
+    orb.triggerFlash();
+    fadePage (0.55f, 320);
+}
+
+void RavennEditor::mouseDown (const juce::MouseEvent& e)
+{
+    // l editeur recoit aussi les clics des boutons (ecoute de toute la fenetre) : on ne reagit qu au clic sur lui-meme
+    if (e.eventComponent != this) return;
+    // clic sur "ravenn" : etiquette d'informations au milieu (re-clic sur l'etiquette = fermer)
+    if (logoArea.contains (e.getPosition()))
+    {
+        about.setBounds (getLocalBounds().withSizeKeepingCentre (juce::roundToInt (getWidth() * 0.34f), juce::roundToInt (getHeight() * 0.36f)));
+        about.setVisible (! about.isVisible());
+        about.toFront (false);
+    }
+}
+
+void RavennEditor::AboutBox::paint (juce::Graphics& g)
+{
+    using namespace juce;
+    auto r = getLocalBounds().toFloat().reduced (2.f);
+    const float s = r.getWidth() / 420.f;
+    g.setColour (Colours::black.withAlpha (0.6f));
+    g.fillRoundedRectangle (r.translated (0, 6.f * s), 16.f * s);
+    g.setColour (Colour (0xff0b0b0e));
+    g.fillRoundedRectangle (r, 16.f * s);
+    g.setColour (ui::violet.withAlpha (0.55f));
+    g.drawRoundedRectangle (r.reduced (0.5f), 16.f * s, 1.f);
+    auto a = r.reduced (28.f * s, 26.f * s);
+    g.setColour (ui::text);
+    g.setFont (ui::font (34.f * s, false, 0.06f));
+    g.drawText ("ravenn", a.removeFromTop (44.f * s), Justification::centredLeft);
+    g.setColour (ui::violet);
+    g.setFont (ui::font (15.f * s));
+    g.drawText (String ("version ") + JucePlugin_VersionString, a.removeFromTop (24.f * s), Justification::centredLeft);
+    a.removeFromTop (14.f * s);
+    g.setColour (ui::dim);
+    g.setFont (ui::font (13.f * s));
+    for (auto line : { String ("all-in-one mastering suite"),
+                       String ("vst3 / au / standalone"),
+                       String ("build ") + ui::lower (String (__DATE__)),
+                       String ("color / dynamics / stereo / spectrum / clip / limit") })
+        g.drawText (line, a.removeFromTop (22.f * s), Justification::centredLeft);
+    g.setColour (ui::dim.withAlpha (0.6f));
+    g.setFont (ui::font (11.f * s));
+    g.drawText ("click to close", a.removeFromBottom (18.f * s), Justification::centredRight);
 }
 
 void RavennEditor::place (juce::Component& c, int pg)
@@ -2865,8 +3148,13 @@ void RavennEditor::setPage (int pg)
 {
     page = pg;
     spectrum.showBands = (pg == 5);
-    if (ui::appearance.hiddenTabs[pg] && pg != 0) { page = pg = 0; spectrum.showBands = false; }
+    if (ui::appearance.hiddenTabs[pg] && pg != 0 && pg != homePage) { page = pg = 0; spectrum.showBands = false; }
     for (auto& [c, p] : pageOf) c->setVisible (p == page);
+    // accueil : l'orbe prend la place du spectre et de la vue stereo
+    spectrum.setVisible (page != homePage && page != 5);
+    stereoView.setVisible (page != homePage && page != 5);
+    // transition douce entre les pages
+    if (isShowing()) fadePage (0.f, 170);
     // WIDTH : GLOBAL ou 3 BANDES, jamais les deux
     if (page == 7)
     {
@@ -2989,7 +3277,7 @@ void RavennEditor::timerCallback()
         if (key != lastMbLearn)
         {
             lastMbLearn = key;
-            mbAutoBtn.setButtonText (ml == 1 ? tr ("ÉCOUTE… ") + juce::String (5 - juce::roundToInt (proc.getMbLearnProgress() * 5.f)) + " s" : juce::String ("AUTO"));
+            mbAutoBtn.setButtonText (ml == 1 ? juce::String ("listening ") + juce::String (5 - juce::roundToInt (proc.getMbLearnProgress() * 5.f)) + " s" : juce::String ("AUTO"));
             mbAutoBtn.setToggleState (ml == 1, juce::dontSendNotification);
         }
     }
@@ -2999,7 +3287,7 @@ void RavennEditor::timerCallback()
         if (ai != lastAiState)
         {
             lastAiState = ai;
-            autoInBtn.setButtonText (ai == 1 ? tr ("MESURE…") : juce::String ("AUTO IN"));
+            autoInBtn.setButtonText (ai == 1 ? juce::String ("measuring…") : juce::String ("AUTO IN"));
             autoInBtn.setToggleState (ai == 1, juce::dontSendNotification);
         }
         const int dl = proc.getDeEssLearnState();
@@ -3007,13 +3295,23 @@ void RavennEditor::timerCallback()
         if (key != lastDsLearn)
         {
             lastDsLearn = key;
-            dsLearnBtn.setButtonText (dl == 1 ? tr ("ÉCOUTE… ") + juce::String (5 - juce::roundToInt (proc.getDeEssLearnProgress() * 5.f)) + " s"
+            dsLearnBtn.setButtonText (dl == 1 ? juce::String ("listening ") + juce::String (5 - juce::roundToInt (proc.getDeEssLearnProgress() * 5.f)) + " s"
                                               : juce::String ("AUTO DE-ESS"));
             dsLearnBtn.setToggleState (dl == 1, juce::dontSendNotification);
         }
     }
+    // 2.3 : moments forts (sobres) : auto master termine, preset change, A/B
+    {
+        const int am = proc.amState.load();
+        if (am != lastAmState)
+        {
+            if (am == RavennProcessor::amDone && lastAmState != -1) moment();
+            lastAmState = am;
+        }
+    }
     if (proc.presets.getCurrent() != shownPreset)
     {
+        if (shownPreset.isNotEmpty()) moment();
         shownPreset = proc.presets.getCurrent();
         presetBox.setText (shownPreset, juce::dontSendNotification);
         presetNameBtn.setButtonText (shownPreset + juce::String::fromUTF8 ("  ▾"));
@@ -3023,8 +3321,9 @@ void RavennEditor::timerCallback()
     const int slot = proc.getABSlot();
     if (slot != shownAB)
     {
+        if (shownAB != -1) moment();
         shownAB = slot;
-        copyBtn.setButtonText (tr ("→"));
+        copyBtn.setButtonText (ui::en ("→"));
     }
     for (int i = 0; i < slotBtns.size(); ++i)
     {
@@ -3080,8 +3379,30 @@ void RavennEditor::buildBackground (float pxScale)
     g.addTransform (AffineTransform::scale (pxScale));
     g.fillAll (ui::bg);
     const float s = (float) getWidth() / baseW;
-    const bool titanium = ui::appearance.knobStyle == 0;
-    if (titanium) ui::drawChassis (g, Rectangle<float> (0, 0, (float) w, (float) h));
+    if (ui::venom())
+    {
+        // fond noir, profondeur 3D tres sobre (point de fuite derriere l'orbe), puis les panneaux
+        const auto vp = page == homePage ? orb.getBounds().toFloat().getCentre().withY ((float) orb.getY() + orb.orbArea().getCentreY())
+                                         : Point<float> ((float) w * 0.4f, (float) h * 0.45f);
+        ui::drawVenomBackground (g, Rectangle<float> (0, 0, (float) w, (float) h), vp, s);
+        for (auto& pnl : panels)
+        {
+            if (pnl.page != page || pnl.area.isEmpty()) continue;
+            drawPanelFrame (g, pnl.area.toFloat(), pnl.colour, s);
+            drawPanelTitle (g, pnl.area.toFloat(), pnl.title, pnl.colour, s);
+            if (pnl.help.isNotEmpty())
+            {
+                auto hr = pnl.area.toFloat().reduced (16.f * s, 10.f * s).removeFromBottom (44.f * s);
+                g.setColour (ui::dim);
+                g.setFont (ui::font (10.f * s));
+                g.drawFittedText (pnl.help, hr.toNearestInt(), Justification::bottomLeft, 4, 0.85f);
+            }
+        }
+        return;
+    }
+    const bool titanium = ui::appearance.knobStyle == 0 || ui::appearance.knobStyle == 3;
+    if (ui::appearance.knobStyle == 3) ui::drawAscensionBackground (g, Rectangle<float> (0, 0, (float) w, (float) h));
+    else if (titanium) ui::drawChassis (g, Rectangle<float> (0, 0, (float) w, (float) h));
 
     // Cover floutee : on n'en garde que les teintes
     if (coverImg.isValid() && ui::appearance.cover)
@@ -3119,6 +3440,7 @@ void RavennEditor::buildBackground (float pxScale)
         g.setOpacity (1.f);
     }
 
+    if (ui::asc()) ui::drawVenom (g, Rectangle<float> (0, (float) h * 0.62f, (float) w, (float) h * 0.38f), s);
     // Panneaux de la page active (dessines une seule fois ici)
     for (auto& pnl : panels)
     {
@@ -3133,6 +3455,8 @@ void RavennEditor::buildBackground (float pxScale)
             g.drawFittedText (pnl.help, hr.toNearestInt(), Justification::bottomLeft, 4, 0.85f);
         }
     }
+    // reglage heros (page CORE) : halo celeste et ailes de marbre derriere le CLIPPER
+    if (ui::asc() && page == 0) ui::drawHeroHalo (g, clip.slider.getBounds().translated (clip.getX(), clip.getY()).toFloat(), s);   // halo seul (ailes retirees)
 }
 
 void RavennEditor::paint (juce::Graphics& g)
@@ -3147,11 +3471,22 @@ void RavennEditor::paint (juce::Graphics& g)
     g.drawImage (background, getLocalBounds().toFloat());
 
     auto hb = header.toFloat();
-    g.setGradientFill (ColourGradient (Colours::black.withAlpha (0.88f), 0, hb.getY(),
-                                       Colours::black.withAlpha (0.55f), 0, hb.getBottom(), false));
-    g.fillRect (hb);
-    g.setGradientFill (ColourGradient (ui::cyan.withAlpha (0.0f), 0, 0, ui::cyan.withAlpha (0.6f), (float) getWidth() * 0.5f, 0, true));
-    g.fillRect (Rectangle<float> (0, hb.getBottom() - 1.f, (float) getWidth(), 1.f));
+    if (ui::venom())
+    {
+        g.setColour (Colours::black);
+        g.fillRect (hb);
+        g.setColour (ui::edge);
+        g.fillRect (Rectangle<float> (0, hb.getBottom() - 1.f, (float) getWidth(), 1.f));
+        g.fillRect (Rectangle<float> (0, (float) tabArea.getY() - 6.f * s, (float) getWidth(), 1.f));   // filet au-dessus des modules
+    }
+    else
+    {
+        g.setGradientFill (ColourGradient (Colours::black.withAlpha (ui::asc() ? 0.62f : 0.88f), 0, hb.getY(),
+                                           Colours::black.withAlpha (ui::asc() ? 0.15f : 0.55f), 0, hb.getBottom(), false));
+        g.fillRect (hb);
+        g.setGradientFill (ColourGradient (ui::cyan.withAlpha (0.0f), 0, 0, ui::cyan.withAlpha (0.6f), (float) getWidth() * 0.5f, 0, true));
+        g.fillRect (Rectangle<float> (0, hb.getBottom() - 1.f, (float) getWidth(), 1.f));
+    }
 
     // Logo : corbeau du tatouage, redimensionne a la taille exacte des pixels (net)
     auto la = logoArea.toFloat();
@@ -3184,12 +3519,35 @@ void RavennEditor::paint (juce::Graphics& g)
         la.removeFromLeft (rw + 6.f * s);
     }
     auto word = la.removeFromTop (la.getHeight() * 0.66f);
-    g.setGradientFill (ColourGradient (Colours::white, word.getX(), word.getY(), ui::cyan, word.getRight(), word.getBottom(), false));
-    g.setFont (ui::font (34.f * s, true, 0.06f));
-    g.drawText ("ravenn", word, Justification::bottomLeft);
-    g.setColour (ui::dim);
-    g.setFont (ui::font (8.f * s, true, 0.5f));
-    g.drawText (String ("MASTERING SUITE  ") + JucePlugin_VersionString, la.withTrimmedLeft (2.f * s), Justification::topLeft);
+    if (ui::venom())
+    {
+        g.setColour (ui::text);
+        const auto tf = ui::font (24.f * s, false, 0.1f);
+        g.setFont (tf);
+        auto full = word.withHeight (word.getHeight() + la.getHeight());
+        g.drawFittedText ("ravenn", full.toNearestInt(), Justification::centredLeft, 1, 0.8f);
+        g.setColour (ui::dim);
+        g.setFont (ui::font (10.5f * s));
+        g.drawText (String ("v") + JucePlugin_VersionString,
+                    full.withTrimmedLeft (GlyphArrangement::getStringWidth (tf, "ravenn") + 8.f * s).translated (0, 4.f * s), Justification::centredLeft);
+    }
+    else if (ui::asc())
+    {
+        // inscription gravee, lumiere venue du haut
+        g.setGradientFill (ColourGradient (Colours::white, word.getX(), word.getY(), ui::violet.brighter (0.3f), word.getX(), word.getBottom(), false));
+        g.setFont (ui::serif (27.f * s, false, 0.30f));
+        // titre seul, sans sous-titre
+        g.drawFittedText (ui::vt ("RAVENN"), word.withHeight (word.getHeight() + la.getHeight()).toNearestInt(), Justification::centredLeft, 1, 0.8f);
+    }
+    else
+    {
+        g.setGradientFill (ColourGradient (Colours::white, word.getX(), word.getY(), ui::cyan, word.getRight(), word.getBottom(), false));
+        g.setFont (ui::font (34.f * s, true, 0.06f));
+        g.drawText (ui::vt ("ravenn"), word, Justification::bottomLeft);
+        g.setColour (ui::dim);
+        g.setFont (ui::font (8.f * s, true, 0.5f));
+        g.drawText (String ("v") + JucePlugin_VersionString, la.withTrimmedLeft (2.f * s), Justification::topLeft);
+    }
 
 
     auto tag = [&] (Component& c, const String& t)
@@ -3198,7 +3556,7 @@ void RavennEditor::paint (juce::Graphics& g)
         auto r = c.getBounds().toFloat().translated (0, -14.f * s).withHeight (13.f * s);
         g.setColour (ui::dim);
         g.setFont (ui::font (9.f * s, true, 0.3f));
-        g.drawText (t, r, Justification::centred);
+        g.drawText (ui::vt (t), r, Justification::centred);
     };
     tag (maskBand, "WINGS BAND");
     tag (clipShape, "SHAPE");
@@ -3212,6 +3570,15 @@ void RavennEditor::paint (juce::Graphics& g)
     tag (satStyle3, "HIGH");
     tag (charType, "MODEL");
 
+    if (page == homePage)
+    {
+        // 2.3b : legende claire de la forme d onde de l accueil
+        auto cr = homeWave.getBounds().toFloat().translated (0, -18.f * s).withHeight (16.f * s);
+        g.setColour (ui::dim);
+        g.setFont (ui::font (11.f * s));
+        g.drawText ("clipper view : your track before (dark) and after ravenn (light). white = peaks shaved off. dashed line = 0 dBFS ceiling.",
+                    cr, Justification::centredLeft);
+    }
     if (page == 6)
     {
         const float gr = proc.dsGrAcc.exchange (0.f);
@@ -3238,7 +3605,7 @@ void RavennEditor::paint (juce::Graphics& g)
         g.setColour (ui::cyan);
         g.drawRect (getLocalBounds().reduced (roundToInt (8 * s)), roundToInt (2 * s));
         g.setFont (ui::font (22.f * s, true, 0.2f));
-        g.drawText (ui::tr ("LÂCHE LE MORCEAU : IL DEVIENT TA RÉFÉRENCE"), getLocalBounds(), Justification::centred);
+        g.drawText (ui::en ("LÂCHE LE MORCEAU : IL DEVIENT TA RÉFÉRENCE"), getLocalBounds(), Justification::centred);
     }
     if (proc.apvts.getRawParameterValue ("bypass")->load() > 0.5f)
     {
@@ -3251,6 +3618,7 @@ void RavennEditor::resized()
 {
     using namespace juce;
     const float s = (float) getWidth() / baseW;
+    ui::uiScale = s;   // 2.3 : seuil "petit texte" de la police lisible
     auto R = [s] (float x, float y, float w, float h)
     {
         return Rectangle<int> (roundToInt (x * s), roundToInt (y * s), roundToInt (w * s), roundToInt (h * s));
@@ -3282,12 +3650,20 @@ void RavennEditor::resized()
     stereoView.setBounds (R (792, 82, 196, 214));
     meters.setBounds (R (1000, 82, 228, 434));
     autoMaster.setBounds (R (1000, 528, 228, 260));
-    tabArea = R (12, 306, 976, 30);
+    // 2.2 : les modules en bas de la fenetre (comme la maquette VENOM)
+    tabArea = R (12, 840, 1216, 32);
     {
         auto t = tabArea;
         const int w = t.getWidth() / tabs.size();
-        for (auto* b : tabs) b->setBounds (t.removeFromLeft (w).reduced (px (2), 0));
+        for (auto* b : tabs) b->setBounds (t.removeFromLeft (w).reduced (px (3), 0));
     }
+    // ================= PAGE ACCUEIL (VENOM) : orbe au centre, essentiels autour, forme d'onde dessous
+    orb.setBounds (R (334, 84, 332, 498));
+    homeTalon.setBounds (R (96, 150, 170, 200));
+    homeWings.setBounds (R (734, 150, 170, 200));
+    homeKick.setBounds (R (150, 430, 120, 150));
+    homeGlue.setBounds (R (730, 430, 120, 150));
+    homeWave.setBounds (R (12, 606, 976, 182));
 
     auto area = [&] (const juce::String& title) -> juce::Rectangle<int>&
     {
@@ -3295,7 +3671,7 @@ void RavennEditor::resized()
         return panels.front().area;
     };
     auto inner = [&] (const juce::String& title) { return area (title).reduced (px (14)).withTrimmedTop (px (22)); };
-    constexpr float Y = 346, H = 442;
+    constexpr float Y = 306, H = 482;   // 2.2 : onglets en bas, panneaux plus hauts
 
     // ================= PAGE 0 : CORE
     area ("COLOR")    = R (12, Y, 300, H);
@@ -3615,7 +3991,7 @@ void RavennEditor::resized()
     }
 
     // ---- Ecran VHS (bas de la fenetre) et fenetres par-dessus
-    vhs.setBounds (R (12, 798, 1216, 72));
+    vhs.setBounds (R (12, 796, 1100, 36));
     for (auto* ov : std::initializer_list<juce::Component*> { &stemDialog, &changes })
         if (ov->isVisible()) ov->setBounds (getLocalBounds().withTrimmedTop (px (70)));
 
@@ -3648,7 +4024,7 @@ void RavennEditor::resized()
 
     // ---- 1.9 : OUTPUT, APPARENCE, resets par partie, boutons du multibande
     outFader.setBounds (R (1014, 452, 200, 22));
-    appearanceBtn.setBounds (R (1016, 812, 92, 26));
+    appearanceBtn.setBounds (R (1120, 798, 108, 32));
     appearanceBtn.toFront (false);
     for (auto* b : sectionResets)
     {
@@ -3657,12 +4033,17 @@ void RavennEditor::resized()
             if (pn.title == title && ! pn.area.isEmpty())
                 b->setBounds (pn.area.getRight() - px (28), pn.area.getY() + px (6), px (20), px (18));
     }
+    pmbView.setBounds (R (12, 82, 976, 706));   // 2.3 : multibande a bandes libres (pleine hauteur)
     {
-        const float ms = (float) mbPage.getWidth() / 976.f;
-        auto mpx = [ms] (float v) { return juce::roundToInt (v * ms); };
-        mbResetBtn.setBounds (mpx (700 - 28), mpx (6), mpx (20), mpx (18));
-        mbAutoBtn.setBounds (mbPage.autoSlot);
-        juce::ignoreUnused (mpx);
+        // 2.3b : AUTO LIMIT dans l en-tete du panneau LIMITER
+        const auto ar = area ("LIMITER");
+        autoLimitBtn.setBounds (ar.getRight() - px (124), ar.getY() + px (7), px (84), px (22));
+        limCharSeg.setBounds (ar.getRight() - px (420), ar.getY() + px (7), px (290), px (22));
+    }
+    {
+        // 2.3b : BODY rejoint le rack (en haut a droite du panneau CHARACTER)
+        const auto ar = area ("CHARACTER");
+        body.setBounds (ar.getRight() - px (132), ar.getY() + px (7), px (84), px (22));
     }
     background = {};
 }
@@ -3708,7 +4089,7 @@ void RavennEditor::rebuildVoiceBox()
 void RavennEditor::resetSection (const juce::String& title)
 {
     static const std::vector<std::pair<const char*, std::vector<const char*>>> sections = {
-        { "COLOR",     { "mouth", "mask", "maskBand", "depth", "analog", "body" } },
+        { "COLOR",     { "talon", "wings", "wingsBand", "depth", "analog", "body" } },
         { "CLIPPER",   { "in", "clip", "clipKnee", "clipMS", "clipMSAmt", "postClip", "clipShape", "clipBand", "link" } },
         { "CLIPPER METER", { "clipXLo", "clipXHi", "clipSlope" } },
         { "DYNAMICS",  { "punch", "punchMode", "kick", "ott", "ottTime", "ottLow", "ottMid", "ottHigh", "ottXLo", "ottXHi" } },
@@ -3737,6 +4118,9 @@ void RavennEditor::resetSection (const juce::String& title)
             for (auto* b : { "mbThr", "mbRatio", "mbAtt", "mbRel", "mbGain", "mbSolo", "mbByp" }) ids.push_back (juce::String (b) + juce::String (k));
         for (int k = 1; k <= 2; ++k)
             for (auto* b : { "dynFreq", "dynQ", "dynThr", "dynRange" }) ids.push_back (juce::String (b) + juce::String (k));
+        for (int k = 1; k <= pmb::maxBands; ++k)
+            for (auto* b : { "pmbOn", "pmbFreq", "pmbWidth", "pmbThr", "pmbRatio", "pmbRange", "pmbMode", "pmbAtt", "pmbRel", "pmbKnee", "pmbGain", "pmbSolo", "pmbByp" })
+                ids.push_back (juce::String (b) + juce::String (k));
     }
     else
         for (auto& [t, list] : sections) if (title == t) for (auto* id : list) ids.push_back (id);
@@ -3756,16 +4140,17 @@ void RavennEditor::showAppearanceMenu()
     using juce::PopupMenu;
     PopupMenu m, th, ac, sz, tb, kn;
     const auto names = ui::themeNames();
-    for (int i = 0; i < names.size(); ++i) th.addItem (100 + i, names[i], true, ui::appearance.theme == i);
+    for (int i = 0; i < 7; ++i) th.addItem (100 + i, names[i], true, ui::appearance.theme == i);
     struct AC { const char* n; juce::uint32 c; };
-    static const AC accents[] = { { "Theme", 0 }, { "Bleu", 0xff3d7bff }, { "Cyan", 0xff22d3ee }, { "Violet", 0xff8b5cf6 }, { "Rose", 0xffff4fa3 },
-                                  { "Rouge", 0xffff3b3b }, { "Orange", 0xffff7a1a }, { "Or", 0xffe8b931 }, { "Vert", 0xff2fd06a }, { "Blanc", 0xfff2f2f2 } };
+    static const AC accents[] = { { "theme", 0 }, { "blue", 0xff3d7bff }, { "cyan", 0xff22d3ee }, { "violet", 0xff8b5cf6 }, { "pink", 0xffff4fa3 },
+                                  { "red", 0xffff3b3b }, { "orange", 0xffff7a1a }, { "gold", 0xffe8b931 }, { "green", 0xff2fd06a }, { "white", 0xfff2f2f2 } };
     for (int i = 0; i < (int) std::size (accents); ++i)
-        ac.addItem (200 + i, i == 0 ? tr ("Couleur du thème") : juce::String (accents[i].n), true,
+        ac.addItem (200 + i, i == 0 ? juce::String ("theme color") : juce::String (accents[i].n), true,
                     i == 0 ? ui::appearance.accent.isTransparent() : ui::appearance.accent == juce::Colour (accents[i].c));
     kn.addItem (300, "TITANIUM", true, ui::appearance.knobStyle == 0);
     kn.addItem (301, "MINIMAL", true, ui::appearance.knobStyle == 1);
     kn.addItem (302, "NEON", true, ui::appearance.knobStyle == 2);
+    kn.addItem (303, "ASCENSION", true, ui::appearance.knobStyle == 3);
     for (int i = 0; i < 4; ++i)
     {
         const float s = 0.75f + 0.25f * (float) i;
@@ -3774,27 +4159,47 @@ void RavennEditor::showAppearanceMenu()
     for (auto* b : tabs)
     {
         const int pg = (int) b->getProperties()["page"];
-        if (pg == 0) continue;
+        if (pg == 0 || pg == homePage) continue;
         tb.addItem (500 + pg, b->getButtonText(), true, ! ui::appearance.hiddenTabs[pg]);
     }
-    m.addSectionHeader (tr ("APPARENCE"));
-    m.addSubMenu (tr ("Thème"), th);
-    m.addSubMenu (tr ("Couleur d'accent"), ac);
-    m.addSubMenu (tr ("Matière"), kn);
-    m.addItem (310, tr ("Image de fond (cover)"), true, ui::appearance.cover);
-    m.addSubMenu (tr ("Taille de la fenêtre"), sz);
-    m.addSubMenu (tr ("Onglets affichés"), tb);
+    // 2.3 : menu range simplement (anglais) : les presets VENOM en premier, avec leur pastille
+    m.addSectionHeader ("venom presets");
+    for (int i = 0; i < ui::numVenomThemes; ++i)
+        m.addColouredItem (107 + i, names[7 + i], ui::venomAccent (i), true, ui::venom() && ui::appearance.theme == 7 + i && ui::appearance.accent.isTransparent());
     m.addSeparator();
-    m.addItem (999, tr ("Tout remettre par défaut"));
+    kn.addSubMenu ("classic colors", th);
+    m.addSubMenu ("classic styles", kn);
+    m.addSubMenu ("accent color", ac);
+    m.addSeparator();
+    m.addSubMenu ("window size", sz);
+    m.addSubMenu ("visible tabs", tb);
+    if (! ui::venom()) m.addItem (310, "cover image", true, ui::appearance.cover);
+    m.addSeparator();
+    m.addSectionHeader ("processing");
+    m.addItem (320, "no latency (live mode)", true, proc.apvts.getRawParameterValue ("noLatency")->load() > 0.5f);
+    m.addSeparator();
+    m.addItem (999, "reset appearance");
     juce::Component::SafePointer<RavennEditor> safe (this);
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (&appearanceBtn), [safe] (int r)
     {
         if (safe == nullptr || r == 0) return;
         auto& a = ui::appearance;
-        if (r >= 100 && r < 110) { a.theme = r - 100; a.accent = juce::Colour(); }
+        if (r >= 100 && r < 120) { a.theme = r - 100; a.accent = juce::Colour(); if (a.theme == 6) a.knobStyle = 3; if (a.theme >= 7) a.knobStyle = 4; else if (a.knobStyle == 4) a.knobStyle = 0; }
         else if (r >= 200 && r < 220) a.accent = r == 200 ? juce::Colour() : juce::Colour (accents[r - 200].c);
-        else if (r >= 300 && r <= 302) a.knobStyle = r - 300;
+        else if (r >= 300 && r <= 304)
+        {
+            a.knobStyle = r - 300;
+            if (r == 303) { a.theme = 6; a.accent = juce::Colour(); }
+            if (r == 304) { if (a.theme < 7) a.theme = 7; a.accent = juce::Colour(); }
+            else if (a.theme >= 7) a.theme = 0;
+        }
         else if (r == 310) a.cover = ! a.cover;
+        else if (r == 320)
+        {
+            if (auto* prm = safe->proc.apvts.getParameter ("noLatency"))
+            { prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->getValue() > 0.5f ? 0.f : 1.f); prm->endChangeGesture(); }
+            return;
+        }
         else if (r >= 400 && r < 410) a.scale = 0.75f + 0.25f * (float) (r - 400);
         else if (r >= 500 && r < 520) a.hiddenTabs.setBit (r - 500, ! a.hiddenTabs[r - 500]);
         else if (r == 999) a = ui::Appearance();

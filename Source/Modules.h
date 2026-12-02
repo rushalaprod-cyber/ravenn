@@ -1424,8 +1424,8 @@ struct MaskOpen
         {
             fs = sampleRate;
             eC   = 1.0 - std::exp (-1.0 / (0.020 * fs));
-            gUpC = 1.0 - std::exp (-1.0 / (0.060 * fs));
-            gDnC = 1.0 - std::exp (-1.0 / (0.010 * fs));
+            gUpC = 1.0 - std::exp (-1.0 / (0.120 * fs));   // 2.3 : image stable (plus de respiration)
+            gDnC = 1.0 - std::exp (-1.0 / (0.040 * fs));
         }
         mDet.set (fs, lo, hi);
     }

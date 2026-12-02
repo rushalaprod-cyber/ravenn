@@ -168,12 +168,13 @@ struct WidthPro
         if (w != lastW)
         {
             lastW = w;
-            shuffle.peak (fs, 380.0, 0.5, w > 1.0 ? (w - 1.0) * 3.0 : 0.0);   // jusqu'a +3 dB a 200 %
+            shuffle.peak (fs, 380.0, 0.5, w > 1.0 ? (w - 1.0) * 4.0 : 0.0);   // 2.3 : jusqu a +4 dB a 200 %
         }
         if (w <= 1.0) { S *= w; return; }
         const double e = w - 1.0;                          // 0..1
         const double d = dec.process (M);
-        S = shuffle.process (S) * (1.0 + 0.5 * e) + 0.62 * e * d;
+        S = shuffle.process (S) * (1.0 + 0.85 * e);   // 2.3b : la part "inventee" passe par la stereo spectrale (pas de phase)
+        juce::ignoreUnused (d);
     }
 };
 } // namespace gdsp

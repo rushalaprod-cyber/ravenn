@@ -6,14 +6,57 @@ namespace ui
 {
     // Langues : EN, FR, DE, JA, ZH, PT, ES, NL (textes source en francais, Lang.cpp)
     juce::String tr (const char* s);
+    juce::String trRaw (const char* s);
+    juce::String en (const char* s);
+    // 2.3 : minuscules partout, accents compris (É -> é, À -> à, Œ -> œ), quel que soit le systeme
+    inline juce::String lower (const juce::String& s)
+    {
+        juce::String out;
+        out.preallocateBytes (s.getNumBytesAsUTF8() + 4);
+        for (auto p = s.getCharPointer(); ! p.isEmpty();)
+        {
+            auto c = p.getAndAdvance();
+            if (c >= 'A' && c <= 'Z') c += 32;
+            else if (c >= 0xC0 && c <= 0xDE && c != 0xD7) c += 32;
+            else if (c == 0x152) c = 0x153;
+            else if (c == 0x178) c = 0xFF;
+            out += juce::String::charToString (c);
+        }
+        return out;
+    }
     int language();
     void setLanguage (int lang);
     juce::String languageCode();
     juce::StringArray languageNames();
+    // Police ALDINE (embarquee dans le plugin) pour tous les textes ; repli systeme si indisponible
+    juce::Typeface::Ptr aldineTypeface();
+    // 2.3 : lisibilite. Aldine (une seule graisse, epaisse) reste pour les titres et les gros chiffres ;
+    // les petits textes (libelles, valeurs, aides) passent dans une police systeme fine et nette.
+    inline float uiScale = 1.f;                 // echelle de la fenetre (posee par l'editeur)
     inline juce::Font font (float h, bool bold = false, float kerning = 0.f)
     {
+        if (h < 15.5f * uiScale)
+        {
+           #if JUCE_MAC
+            const char* sys = "Helvetica Neue";
+           #else
+            const char* sys = "Segoe UI";
+           #endif
+            return juce::Font (juce::FontOptions (sys, juce::jmax (7.f, h * 1.04f), bold ? juce::Font::bold : juce::Font::plain)
+                                   .withKerningFactor (0.01f));
+        }
+        if (auto tf = aldineTypeface())
+            return juce::Font (juce::FontOptions (tf).withHeight (juce::jmax (6.f, h * 0.98f)).withKerningFactor (kerning * 0.6f));
         return juce::Font (juce::FontOptions (juce::jmax (6.f, h), bold ? juce::Font::bold : juce::Font::plain)
                                .withKerningFactor (kerning));
+    }
+
+    // Capitales a empattements, facon inscription gravee (style ASCENSION)
+    inline juce::Font serif (float h, bool bold = false, float kerning = 0.12f)
+    {
+        if (auto tf = aldineTypeface())
+            return juce::Font (juce::FontOptions (tf).withHeight (juce::jmax (6.f, h)).withKerningFactor (kerning * 0.55f));
+        return juce::Font (juce::FontOptions ("Georgia", juce::jmax (6.f, h), bold ? juce::Font::bold : juce::Font::plain).withKerningFactor (kerning));
     }
 
     // Palette sombre : noir, blanc, nuances de bleu (acier / glace / nuit)
@@ -37,10 +80,10 @@ namespace ui
     // ---- Apparence (1.9) : theme, accent, fond, style des potards, onglets masques, taille
     struct Appearance
     {
-        int theme = 0;
+        int theme = 7;
         juce::Colour accent;          // transparent = couleur du theme
-        bool cover = true;
-        int knobStyle = 0;            // 0 = neon, 1 = minimal
+        bool cover = false;
+        int knobStyle = 4;            // 0 = titane, 1 = minimal, 2 = neon, 3 = ascension, 4 = venom (defaut 2.2)
         juce::BigInteger hiddenTabs;  // bit = page masquee
         float scale = 1.f;
     };
@@ -53,6 +96,29 @@ namespace ui
     // ---- 2.0 : matieres titane / obsidienne
     void drawMetalPanel (juce::Graphics&, juce::Rectangle<float>, juce::Colour accent, float s);
     void drawChassis (juce::Graphics&, juce::Rectangle<float>);
+    // ---- style ASCENSION (marbre, nef en perspective)
+    void drawAscensionBackground (juce::Graphics&, juce::Rectangle<float>);
+    void drawMarblePanel (juce::Graphics&, juce::Rectangle<float>, juce::Colour accent, float s);
+    void drawMarbleKnob (juce::Graphics&, juce::Rectangle<float> bounds, float pos, float zeroPos, float startAngle, float endAngle, const juce::String& valueText);
+    void drawHeroHalo (juce::Graphics&, juce::Rectangle<float> knobBounds, float s);   // halo celeste + ailes de marbre
+    void drawVenom (juce::Graphics&, juce::Rectangle<float> area, float s);            // matiere noire mouillee
+    inline bool asc() { return appearance.knobStyle == 3; }
+    // ---- 2.2 VENOM : sobre, noir, un accent ; texte en minuscules
+    inline bool venom() { return appearance.knobStyle == 4; }
+    // presets VENOM : raven (violet profond, defaut), silver, blood, venom, abyss, ember, gold, ice
+    constexpr int numVenomThemes = 8;
+    inline juce::Colour venomAccent (int i)
+    {
+        static const juce::uint32 c[numVenomThemes] = { 0xff8163ea, 0xffdcdce4, 0xffd8333c, 0xff86f25a,
+                                                        0xff4a7dff, 0xffff7a3c, 0xffd6b26c, 0xff8fe0ff };
+        return juce::Colour (c[juce::jlimit (0, numVenomThemes - 1, i)]);
+    }
+    inline juce::String vt (const juce::String& s) { return lower (s); }
+    // litteraux du code source : UTF-8 (sinon "APRÈS" devient "aprÈs")
+    inline juce::String vt (const char* s) { return vt (juce::String::fromUTF8 (s)); }
+    void drawVenomKnob (juce::Graphics&, juce::Rectangle<float> bounds, float pos, float zeroPos, float startAngle, float endAngle, juce::Colour accent, float glow = 0.f);
+    void drawVenomPanel (juce::Graphics&, juce::Rectangle<float>, float s);
+    void drawVenomBackground (juce::Graphics&, juce::Rectangle<float> area, juce::Point<float> vanishing, float s);
     void drawTitaniumKnob (juce::Graphics&, juce::Rectangle<float> bounds, float pos, float zeroPos, float startAngle, float endAngle,
                            juce::Colour fill, const juce::String& valueText);
 }
@@ -60,6 +126,7 @@ class RavennLookAndFeel;
 namespace ui
 {
     void setActiveLnf (RavennLookAndFeel*);
+    void releaseLnf (RavennLookAndFeel*);
     juce::Image cachedTexture (const juce::String& key, std::function<juce::Image()> make);
 }
 
@@ -68,8 +135,9 @@ class RavennLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
     RavennLookAndFeel();
-    ~RavennLookAndFeel() override { textureCache.clear(); ui::setActiveLnf (nullptr); }
+    ~RavennLookAndFeel() override { textureCache.clear(); ui::releaseLnf (this); }
     std::map<juce::String, juce::Image> textureCache;   // textures metal (vit avec l'editeur)
+    juce::Typeface::Ptr aldine;                          // police Aldine (vit avec l'editeur)
     void applyColours();
     void drawCornerResizer (juce::Graphics&, int w, int h, bool isMouseOver, bool isMouseDragging) override;
     void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos,
@@ -81,6 +149,11 @@ public:
     juce::Font getPopupMenuFont() override;
     juce::Font getLabelFont (juce::Label&) override;
     void positionComboBoxText (juce::ComboBox&, juce::Label&) override;
+    // 2.2 VENOM : textes des listes et menus en minuscules
+    void drawLabel (juce::Graphics&, juce::Label&) override;
+    void drawPopupMenuItem (juce::Graphics&, const juce::Rectangle<int>& area, bool isSeparator, bool isActive, bool isHighlighted,
+                            bool isTicked, bool hasSubMenu, const juce::String& text, const juce::String& shortcutKeyText,
+                            const juce::Drawable* icon, const juce::Colour* textColour) override;
 };
 
 //==============================================================================
@@ -111,6 +184,8 @@ private:
     juce::String title;
     juce::Colour colour;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att;
+    // VENOM : la valeur est ecrite sous le bouton, on la redessine quand elle change
+    struct Rep : juce::Slider::Listener { juce::Component* c = nullptr; void sliderValueChanged (juce::Slider*) override { if (c) c->repaint(); } } rep;
 };
 
 class Segmented : public juce::Component
@@ -463,8 +538,84 @@ private:
     juce::TextEditor search;
     juce::TextButton closeBtn, saveBtn { "SAVE" }, importBtn { "IMPORT" }, folderBtn, exportBtn { "EXPORT" };
     juce::OwnedArray<juce::TextButton> catBtns, tiles;
-    juce::String category { "TOUS" };
+    juce::String category { "all" };
     juce::Rectangle<int> panel, tileArea;
+};
+
+//==============================================================================
+// 2.3 : multibande a bandes libres (facon Pro-MB) : grand spectre + bandes deplacables,
+// un seul panneau de reglages pour la bande selectionnee
+class ProMbView : public juce::Component, private juce::Timer
+{
+public:
+    explicit ProMbView (RavennProcessor& p);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    juce::TextButton* learnBtn = nullptr;   // bouton AUTO de l'editeur (pose dans le panneau)
+    juce::TextButton* resetBtn = nullptr;
+private:
+    void timerCallback() override;
+    void rebuild();                     // controles de la bande selectionnee
+    float get (const char* base, int b) const;
+    void set (const char* base, int b, float v, bool gesture);
+    juce::RangedAudioParameter* prm (const char* base, int b) const;
+    float xOf (float f) const; float fOf (float x) const; float yThr (float db) const; float thrOf (float y) const; float yGain (float db) const;
+    int nodeAt (juce::Point<float> p) const;
+    int bandAt (juce::Point<float> p) const;
+    juce::Point<float> nodePos (int b) const;
+    juce::Colour bandColour (int b) const;
+    float bandResponseDb (int b, float f) const;
+
+    RavennProcessor& proc;
+    juce::Rectangle<float> graph;
+    juce::Rectangle<int> panel;
+    int selected = 0, dragging = -1, hover = -1;
+    std::array<float, 8> grDisp {};
+    juce::dsp::FFT fft { 12 };
+    std::vector<float> fftBuf, window, specDb;
+    juce::OwnedArray<NeonKnob> knobs;
+    std::unique_ptr<Segmented> mode, stereoSeg;
+    juce::OwnedArray<Pill> pills;
+    bool dragThr = false;
+    juce::TextButton removeBtn;
+    Pill onPill, autoPill;
+    NeonKnob mixKnob;
+};
+
+//==============================================================================
+// 2.2 VENOM : orbe de liquide noir laque (INTENSITY). Rendu CPU leger : petite image
+// recalculee a 30 i/s (texture de bruit precalculee), agrandie au dessin. Gouttes qui
+// coulent avec l'intensite, gouttes qui se detachent quand elle est tres haute.
+class OrbView : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
+{
+public:
+    explicit OrbView (RavennProcessor& p);
+    void paint (juce::Graphics&) override;
+    void resized() override { img = {}; }
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    juce::Rectangle<float> orbArea() const;
+    void triggerFlash() { flash = 1.f; }   // moment fort : auto master fini, preset, A/B
+private:
+    void timerCallback() override;
+    void render();
+    float value() const;
+    RavennProcessor& proc;
+    juce::ParameterAttachment att;
+    float val = 0.5f, dragStart = 0.f, level = 0.f, t = 0.f, flash = 0.f, pxScale = 1.f;
+    bool dragging = false;
+    std::vector<float> sdfLo, colLo;     // calcul basse resolution (distance, couleur)
+    std::vector<float> noise;            // 128 x 128, periodique
+    juce::Image img;
 };
 
 //==============================================================================
@@ -482,6 +633,7 @@ public:
     void showOverlay (juce::Component& c);
     void showPresetBrowser (bool show) { browser.refresh(); browser.setVisible (show); browser.toFront (false); }
     void selectBand (int b) { spectrum.selectedBand = b; }
+    void closeOverlays() { stemDialog.setVisible (false); changes.setVisible (false); browser.setVisible (false); }
     void showTestOverlay (int which)  // 0 = stem dialog, 1 = changements (captures de test)
     {
         browser.setVisible (false);
@@ -586,6 +738,60 @@ private:
     Pill liquidOn;
     NeonKnob liquidAmt;
     Pill safeGain;
+
+    // ---- 2.3 : sensations sobres (zoom au survol, fondus, moments forts) + etiquette "a propos"
+    struct HoverFx : juce::MouseListener, private juce::Timer
+    {
+        struct Item { juce::Component::SafePointer<juce::Component> c; float cur = 1.f, target = 1.f; };
+        std::vector<Item> items;
+        void mouseEnter (const juce::MouseEvent& e) override { set (e.eventComponent, true); }
+        void mouseExit (const juce::MouseEvent& e) override  { set (e.eventComponent, false); }
+        static float amountFor (juce::Component* c)
+        {
+            if (dynamic_cast<juce::Slider*> (c) != nullptr) return 1.012f;   // potards (tres discret)
+            if (dynamic_cast<juce::Button*> (c) != nullptr) return 1.008f;   // boutons, pastilles, onglets
+            return 0.f;
+        }
+        void set (juce::Component* c, bool in)
+        {
+            const float amt = amountFor (c);
+            if (amt == 0.f) return;
+            for (auto& it : items) if (it.c == c) { it.target = in ? amt : 1.f; startTimerHz (60); return; }
+            if (in) { items.push_back ({ c, 1.f, amt }); startTimerHz (60); }
+        }
+        void timerCallback() override
+        {
+            for (auto& it : items)
+            {
+                if (it.c == nullptr) { it.cur = it.target = 1.f; continue; }
+                it.cur += (it.target - it.cur) * 0.28f;
+                if (std::abs (it.target - it.cur) < 0.0015f) it.cur = it.target;
+                const auto b = it.c->getBounds().toFloat();
+                it.c->setTransform (it.cur == 1.f ? juce::AffineTransform() : juce::AffineTransform::scale (it.cur, it.cur, b.getCentreX(), b.getCentreY()));
+            }
+            items.erase (std::remove_if (items.begin(), items.end(), [] (const Item& i) { return i.c == nullptr || (i.cur == 1.f && i.target == 1.f); }), items.end());
+            if (items.empty()) stopTimer();
+        }
+    } hoverFx;
+
+    struct AboutBox : juce::Component
+    {
+        void paint (juce::Graphics&) override;
+        void mouseDown (const juce::MouseEvent&) override { setVisible (false); }
+    } about;
+    void mouseDown (const juce::MouseEvent&) override;
+    void moment();                        // flash de l'orbe + leger fondu de la page
+    void fadePage (float fromAlpha, int ms);
+    int lastAmState = -1;
+
+    // ---- 2.2 VENOM : page d'accueil (page 9) : orbe INTENSITY + essentiels + forme d'onde
+    OrbView orb;
+    NeonKnob homeTalon, homeWings, homeGlue, homeKick;
+    ClipWave homeWave;
+    ProMbView pmbView;
+    Segmented limCharSeg;                // 2.3b : caractere de l auto limit
+    juce::TextButton autoLimitBtn;
+    static constexpr int homePage = 9;
 
     std::vector<Panel> panels;
     std::vector<std::pair<juce::Component*, int>> pageOf;

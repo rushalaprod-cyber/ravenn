@@ -5,6 +5,7 @@
 #include "DSP.h"
 #include "Modules19.h"
 #include "PresetManager.h"
+#include "Spread.h"
 
 class RavennProcessor : public juce::AudioProcessor, private juce::Timer
 {
@@ -50,6 +51,8 @@ public:
     std::atomic<float> limGrAcc { 0.f };      // reduction du limiteur (dB, <= 0)
     std::atomic<float> inPeakAcc { 0.f };
     std::atomic<float> outPeakAcc { 0.f };
+    std::atomic<float> orbPeakAcc { 0.f };    // lu (et remis a 0) par l'orbe de l'accueil
+    std::array<std::atomic<float>, 8> pmbGrAcc {};   // 2.3 : reduction par bande libre (dB, <= 0)
     std::atomic<float> truePeakDb { -100.f };
     std::atomic<float> autoGainDb { 0.f };
     std::atomic<float> effectiveClipDb { 0.f };
@@ -75,6 +78,7 @@ public:
     // AUTO MULTIBAND (one-shot) : ecoute 5 s, regle seuils / ratios / temps des 4 bandes
     std::atomic<int> mbLearnState { 0 };
     void startMbLearn();
+    void autoLimit();   // 2.3b : regle le limiteur selon le caractere choisi (limChar) et la dynamique mesuree
     float getMbLearnProgress() const { return (float) juce::jlimit (0.0, 1.0, mbLearnSec / 5.0); }
     float getDeEssLearnProgress() const { return (float) juce::jlimit (0.0, 1.0, dsLearnSec / 5.0); }
     // Vue du de-esser : niveau des sifflantes et reduction, une tranche par 10 ms
@@ -194,7 +198,7 @@ private:
                            *specCut {}, *mbAuto {}, *dsAuto {},
                            *clipXLo {}, *clipXHi {}, *dsFreqHi {}, *voiceQ {}, *depth3dHi {}, *depth3dQ {},
                            *glueOn {}, *glueThr {}, *glueRatio {}, *glueAtt {}, *glueRel {}, *glueMakeup {}, *glueMix {}, *glueHpf {},
-                           *glueAuto {}, *kick {}, *clipMSAmt {}, *postClip {}, *safeGain {}, *liquidOn {}, *liquid {}, *charType2 {}, *charAmt2 {}, *charType3 {}, *charAmt3 {}, *widthMode {}, *punchMode {}, *dsOn {}, *imgX1 {}, *imgX2 {}, *mbSlope {}, *satSlope {}, *clipSlope {}, *imgSlope {};
+                           *glueAuto {}, *kick {}, *clipMSAmt {}, *postClip {}, *safeGain {}, *liquidOn {}, *liquid {}, *charType2 {}, *charAmt2 {}, *charType3 {}, *charAmt3 {}, *widthMode {}, *punchMode {}, *dsOn {}, *imgX1 {}, *imgX2 {}, *mbSlope {}, *satSlope {}, *clipSlope {}, *imgSlope {}, *intensity {}, *glueAmt {};
     } p;
     gdsp::MaskOpen maskOpen;
     gdsp::KickPresence kickFx;
@@ -214,7 +218,7 @@ private:
     double aiPeakSum = 0, aiWinPeak = 0, aiActive = 0; int aiWinCount = 0, aiWins = 0;
     std::atomic<int> aiState { 0 };        // 0 = rien, 1 = mesure, 2 = resultat pret
     std::atomic<float> aiResultDb { 0.f };
-    bool autoInPending = true;
+    bool autoInPending = false;   // 2.3b : plus d AUTO IN automatique a l ouverture (le bouton reste)
     // apprentissage du de-esser (one-shot)
     std::atomic<int> dsLearnState { 0 };   // 0 = rien, 1 = ecoute, 2 = pret
     double dsLearnSec = 0;
@@ -258,6 +262,12 @@ private:
     gdsp::Stabilizer stabilizer;
     gdsp::VoiceFocus voiceFocus;
     gdsp::MultibandComp mbComp;
+    pmb::Engine pmbEngine;                                   // 2.3 : bandes libres
+    double intenSm = 0.0;                                    // INTENSITY lissee (0..1)
+    gdsp::Spread spread;                                     // 2.3b : stereo spectrale (sans phase)
+    double spreadSm = 0.0, wingsSpreadAcc = 0.0, wingsSpread = 0.0; int wingsSpreadN = 0;
+    bool currentNoLat = false;
+    struct PmbParams { std::array<std::atomic<float>*, pmb::maxBands> on {}, freq {}, width {}, thr {}, ratio {}, range {}, mode {}, stereo {}, att {}, rel {}, knee {}, gain {}, solo {}, byp {}; } pp;
     gdsp::DynEQ dynEq;
     gdsp::DeEsser deEsser;
     gdsp::SpectralEngine spectral;

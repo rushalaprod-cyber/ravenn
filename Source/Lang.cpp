@@ -59,6 +59,20 @@ namespace ui
 
     juce::String tr (const char* s)
     {
+        // 2.2 VENOM : tout le texte de l interface en minuscules
+        return lower (trRaw (s));   // 2.3 : minuscules dans tous les styles
+    }
+
+    // 2.3 : libelles des boutons toujours en anglais (l aide VHS reste dans la langue choisie)
+    juce::String en (const char* s)
+    {
+        auto it = index().find (s);
+        const char* t = it == index().end() ? nullptr : it->second->t[0];
+        return lower (juce::String::fromUTF8 (t != nullptr && *t != 0 ? t : s));
+    }
+
+    juce::String trRaw (const char* s)
+    {
         const int l = currentLang();
         if (l == 1) return juce::String::fromUTF8 (s);          // francais : texte source
         auto it = index().find (s);
