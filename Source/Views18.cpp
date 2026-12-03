@@ -211,6 +211,16 @@ namespace ui
             appearance.knobStyle = x->getIntAttribute ("knob", 0);
             appearance.hiddenTabs.parseString (x->getStringAttribute ("hidden", "0"), 16);
             appearance.scale = (float) x->getDoubleAttribute ("scale", 1.0);
+            appearance.hiddenTabs = 0;   // 2.6 : on ne masque plus d onglets
+            appearance.bgImage = x->getStringAttribute ("bg");
+            appearance.bgHistory = juce::StringArray::fromTokens (x->getStringAttribute ("bgHistory"), "|", "");
+            appearance.bgHistory.removeEmptyStrings();
+            appearance.looks.clear();
+            for (auto* l : x->getChildWithTagNameIterator ("LOOK"))
+                appearance.looks.add ({ l->getStringAttribute ("name"), l->getIntAttribute ("style", 4),
+                                        juce::Colour ((juce::uint32) l->getStringAttribute ("accent", "0").getHexValue64()),
+                                        l->getBoolAttribute ("cover"), l->getStringAttribute ("bg") });
+            if (appearance.knobStyle == 1) appearance.knobStyle = 2;   // 2.6 : MINIMAL fusionne avec NEON (quasi identiques)
             if (x->getIntAttribute ("ver", 0) < 3)   // design 2.2 VENOM : on bascule une fois dessus (theme corbeau)
             {
                 appearance.knobStyle = 4; appearance.theme = 7; appearance.accent = juce::Colour(); appearance.cover = false;
@@ -233,6 +243,15 @@ namespace ui
         x.setAttribute ("knob", appearance.knobStyle);
         x.setAttribute ("hidden", appearance.hiddenTabs.toString (16));
         x.setAttribute ("scale", appearance.scale);
+        x.setAttribute ("bg", appearance.bgImage);
+        x.setAttribute ("bgHistory", appearance.bgHistory.joinIntoString ("|"));
+        for (auto& l : appearance.looks)
+        {
+            auto* e = x.createNewChildElement ("LOOK");
+            e->setAttribute ("name", l.name); e->setAttribute ("style", l.style);
+            e->setAttribute ("accent", juce::String::toHexString ((juce::int64) l.accent.getARGB()));
+            e->setAttribute ("cover", l.cover); e->setAttribute ("bg", l.bgImage);
+        }
         x.setAttribute ("ver", 3);
         appearanceFile().getParentDirectory().createDirectory();
         x.writeTo (appearanceFile());

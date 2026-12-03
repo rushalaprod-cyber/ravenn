@@ -23,7 +23,17 @@ ProMbView::ProMbView (RavennProcessor& p)
     removeBtn.setButtonText ("remove band");
     removeBtn.setTooltip (tr ("Retire la bande sélectionnée (double-clic sur son point fait pareil)."));
     removeBtn.onClick = [this] { set ("pmbOn", selected, 0.f, true); };
-    for (auto* c : std::initializer_list<juce::Component*> { &removeBtn, &onPill, &autoPill, &mixKnob }) addAndMakeVisible (c);
+    // 2.6 : vrai bouton BYPASS du multibande (allume = multibande coupe)
+    bypassBtn.setButtonText ("bypass");
+    bypassBtn.setClickingTogglesState (false);
+    bypassBtn.setColour (juce::TextButton::buttonOnColourId, ui::violet);
+    bypassBtn.setTooltip (tr ("Coupe tout le multibande (les bandes restent en place)."));
+    bypassBtn.onClick = [this]
+    {
+        if (auto* p = proc.apvts.getParameter ("mbOn"))
+        { p->beginChangeGesture(); p->setValueNotifyingHost (p->getValue() > 0.5f ? 0.f : 1.f); p->endChangeGesture(); }
+    };
+    for (auto* c : std::initializer_list<juce::Component*> { &removeBtn, &bypassBtn, &autoPill, &mixKnob }) addAndMakeVisible (c);
     // premiere bande active = selectionnee
     for (int b = 0; b < pmb::maxBands; ++b) if (get ("pmbOn", b) > 0.5f) { selected = b; break; }
     rebuild();
@@ -149,7 +159,7 @@ void ProMbView::resized()
     auto right = a.removeFromRight (px (170));
     {
         auto row = right.removeFromTop (px (28));
-        onPill.setBounds (row.removeFromLeft (row.getWidth() / 2).reduced (px (2), 0));
+        bypassBtn.setBounds (row.removeFromLeft (row.getWidth() / 2).reduced (px (2), 0));
         autoPill.setBounds (row.reduced (px (2), 0));
         right.removeFromTop (px (6));
         auto row2 = right.removeFromTop (px (28));
@@ -164,6 +174,8 @@ void ProMbView::resized()
 
 void ProMbView::timerCallback()
 {
+    if (proc.apvts.getRawParameterValue ("bypass")->load() > 0.5f) return;   // 2.6 : visualiseurs en pause quand ravenn est bypasse
+    bypassBtn.setToggleState (proc.apvts.getRawParameterValue ("mbOn")->load() < 0.5f, juce::dontSendNotification);
     if (! isShowing()) return;
     for (int b = 0; b < pmb::maxBands; ++b)
     {
@@ -248,7 +260,11 @@ void ProMbView::paint (juce::Graphics& g)
     for (int b = 0; b < pmb::maxBands; ++b)
     {
         if (get ("pmbOn", b) < 0.5f) continue;
-        const auto col = bandColour (b).withMultipliedAlpha (enabled ? 1.f : 0.4f);
+        // 2.6 : les bandes d un autre mode stereo (st / mid / side / l / r) que la bande choisie sont grisees,
+        // une bande desactivee (bypass) aussi
+        const bool other = (int) get ("pmbStereo", b) != (int) get ("pmbStereo", selected);
+        const bool off = get ("pmbByp", b) > 0.5f;
+        const auto col = (other || off ? ui::dim : bandColour (b)).withMultipliedAlpha ((enabled ? 1.f : 0.4f) * (off ? 0.45f : other ? 0.6f : 1.f));
         const float f0 = get ("pmbFreq", b), w = get ("pmbWidth", b);
         const float xl = xOf (f0 / std::pow (2.f, w * 0.5f)), xr = xOf (f0 * std::pow (2.f, w * 0.5f));
         if (b == selected)
@@ -306,16 +322,33 @@ void ProMbView::paint (juce::Graphics& g)
         if (get ("pmbOn", b) < 0.5f) continue;
         const Point<float> c = nodePos (b);
         const float r = (b == selected ? 7.f : 5.5f) * s * (b == hover ? 1.2f : 1.f);
+        const bool off = get ("pmbByp", b) > 0.5f, other = (int) get ("pmbStereo", b) != (int) get ("pmbStereo", selected);
+        const auto nc = off || other ? ui::dim : bandColour (b);
         g.setColour (Colours::black.withAlpha (0.6f));
         g.fillEllipse (Rectangle<float> (r * 2.f + 4.f, r * 2.f + 4.f).withCentre (c));
-        g.setColour (bandColour (b));
-        g.fillEllipse (Rectangle<float> (r * 2.f, r * 2.f).withCentre (c));
+        if (off) { g.setColour (nc); g.drawEllipse (Rectangle<float> (r * 2.f, r * 2.f).withCentre (c), 1.5f); }   // desactivee : point creux
+        else { g.setColour (nc); g.fillEllipse (Rectangle<float> (r * 2.f, r * 2.f).withCentre (c)); }
+        {   // 2.6 : poignee double fleche (deplace la bande en frequence seulement)
+            const auto h = handlePos (b);
+            const float hw = 7.f * s, ah = 3.f * s;
+            Path ar;
+            ar.startNewSubPath (h.x - hw, h.y); ar.lineTo (h.x + hw, h.y);
+            ar.startNewSubPath (h.x - hw + ah, h.y - ah); ar.lineTo (h.x - hw, h.y); ar.lineTo (h.x - hw + ah, h.y + ah);
+            ar.startNewSubPath (h.x + hw - ah, h.y - ah); ar.lineTo (h.x + hw, h.y); ar.lineTo (h.x + hw - ah, h.y + ah);
+            g.setColour (nc.withAlpha (b == selected || b == hoverHandle ? 0.95f : 0.45f));
+            g.strokePath (ar, PathStrokeType (1.3f * s, PathStrokeType::curved, PathStrokeType::rounded));
+        }
+        {   // mode stereo ecrit a cote du point
+            static const char* sm[] = { "", "m", "s", "l", "r" };
+            const int st = juce::jlimit (0, 4, (int) get ("pmbStereo", b));
+            if (st > 0) { g.setColour (nc); g.setFont (ui::font (10.f * s, true)); g.drawText (sm[st], Rectangle<float> (c.x + r + 2.f, c.y - r - 10.f * s, 12.f * s, 12.f * s), Justification::centredLeft); }
+        }
         if (b == selected) { g.setColour (Colours::white); g.drawEllipse (Rectangle<float> (r * 2.f, r * 2.f).withCentre (c), 1.5f); }
     }
     // aide
     g.setColour (ui::dim.withAlpha (0.8f));
     g.setFont (ui::font (10.5f * s));
-    g.drawText ("double-click: add band  /  drag a point: freq + range (up = boost)  /  ctrl+drag: threshold  /  wheel: width  /  double-click a point: remove",
+    g.drawText ("double-click: add  /  drag point: freq + range  /  drag arrows: move  /  ctrl+drag: threshold  /  wheel: width  /  right-click point: on/off  /  double-click point: remove",
                 graph.withHeight (16.f * s).translated (0, 4.f * s).reduced (8.f * s, 0), Justification::centredLeft);
 
     // panneau de la bande selectionnee
@@ -331,17 +364,47 @@ void ProMbView::paint (juce::Graphics& g)
                 panel.reduced (roundToInt (14 * s), roundToInt (10 * s)).removeFromTop (roundToInt (20 * s)).toFloat(), Justification::centredLeft);
 }
 
+juce::Point<float> ProMbView::handlePos (int b) const
+{
+    const auto c = nodePos (b);
+    const float s = (float) getWidth() / 976.f;
+    return { c.x, juce::jmin (graph.getBottom() - 8.f * s, c.y + 18.f * s) };
+}
+int ProMbView::handleAt (juce::Point<float> p) const
+{
+    const float s = (float) getWidth() / 976.f;
+    for (int b = 0; b < pmb::maxBands; ++b)
+        if (get ("pmbOn", b) > 0.5f && std::abs (p.x - handlePos (b).x) < 11.f * s && std::abs (p.y - handlePos (b).y) < 7.f * s) return b;
+    return -1;
+}
+
 void ProMbView::mouseMove (const juce::MouseEvent& e)
 {
-    const int h = nodeAt (e.position);
-    if (h != hover) { hover = h; repaint(); }
+    const int h = nodeAt (e.position), hh = handleAt (e.position);
+    if (h != hover || hh != hoverHandle) { hover = h; hoverHandle = hh; repaint(); }
+    setMouseCursor (hh >= 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
 }
 
 static const char* dragIds[] = { "pmbFreq", "pmbRange", "pmbMode", "pmbThr" };
 
 void ProMbView::mouseDown (const juce::MouseEvent& e)
 {
+    dragFreqOnly = false;
+    if (const int hb = handleAt (e.position); hb >= 0 && ! e.mods.isPopupMenu())
+    {   // 2.6 : la double fleche deplace la bande sans toucher a sa plage
+        if (hb != selected) { selected = hb; rebuild(); }
+        dragging = hb; dragFreqOnly = true; dragThr = false;
+        for (auto* id : dragIds) prm (id, hb)->beginChangeGesture();
+        return;
+    }
     int b = nodeAt (e.position);
+    if (b >= 0 && e.mods.isPopupMenu())
+    {   // 2.6 : clic droit = desactiver / reactiver la bande sans la supprimer
+        set ("pmbByp", b, get ("pmbByp", b) > 0.5f ? 0.f : 1.f, true);
+        if (b != selected) { selected = b; rebuild(); }
+        repaint();
+        return;
+    }
     if (b < 0)
     {
         const int z = bandAt (e.position);   // clic dans la zone d une bande : selection
@@ -365,6 +428,7 @@ void ProMbView::mouseDrag (const juce::MouseEvent& e)
         return;
     }
     set ("pmbFreq", dragging, juce::jlimit (20.f, 20000.f, fOf (e.position.x)), false);
+    if (dragFreqOnly) { repaint(); return; }
     // hauteur du point = plage ; au-dessus de la ligne = la bande monte (boost / lift)
     const float db = (graph.getCentreY() - e.position.y) / (graph.getHeight() * 0.45f) * gainRange;
     set ("pmbRange", dragging, juce::jlimit (0.f, 30.f, std::abs (db)), false);

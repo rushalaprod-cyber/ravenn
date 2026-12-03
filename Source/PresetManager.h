@@ -41,6 +41,8 @@ public:
     explicit PresetManager (juce::AudioProcessorValueTreeState& s);
 
     juce::StringArray getFactoryNames() const;
+    std::vector<std::pair<juce::String, float>> getFactoryValues (const juce::String& name) const
+    { for (auto& f : factory) if (f.name == name) return f.values; return {}; }
     // presets d'usine ranges par categorie (dans l'ordre d'affichage)
     std::vector<std::pair<juce::String, juce::StringArray>> getFactoryByCategory() const;
     juce::StringArray getUserNames() const;

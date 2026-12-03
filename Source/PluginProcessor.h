@@ -6,6 +6,7 @@
 #include "Modules19.h"
 #include "PresetManager.h"
 #include "Spread.h"
+#include "WidthTools.h"
 
 class RavennProcessor : public juce::AudioProcessor, private juce::Timer
 {
@@ -63,6 +64,7 @@ public:
     std::array<std::atomic<float>, 4> mbGrAcc;      // reduction par bande du multibande (dB)
     std::array<std::atomic<float>, 2> dynGain;      // gain actuel des bandes dynamiques (dB)
     std::atomic<float> mbAutoDb { 0.f }, dsGrAcc { 0.f }, longTermLufs { -100.f };
+    std::atomic<float> glueLvlAcc { 0.f };   // 2.6 : crete d entree du glue (le visuel suit la musique)
     std::atomic<float> glueGrAcc { 0.f }, clipActivity { 0.f }, dsThrNow { -30.f }, dsFreqNow { 6500.f };
     std::atomic<float> maskLiftDb { 0.f }, glueAutoDb { 0.f }, safeGainDb { 0.f };
     std::atomic<bool> maskGuard { false };
@@ -267,7 +269,10 @@ private:
     pmb::Engine pmbEngine;                                   // 2.3 : bandes libres
     double intenSm = 0.0;                                    // INTENSITY lissee (0..1)
     double intenEff = 0.0;                                   // couche bonus effective (0 en mode link)
-    gdsp::Spread spread;                                     // 2.3b : stereo spectrale (sans phase)
+    gdsp::WidthKeeper widthKeeper;                           // 2.6 : rend au Side ce que les etages "centre" lui prennent
+    gdsp::SideLift wingsLift, d3Lift;                        // 2.6 : WINGS / 3D par EQ du Side (naturel)
+    gdsp::Spread spread;
+    double spM2 = 1e-12, spS2 = 1e-12;                       // 2.6 : la source est-elle deja stereo ?                                     // 2.3b : stereo spectrale (sans phase)
     double spreadSm = 0.0, wingsSpreadAcc = 0.0, wingsSpread = 0.0; int wingsSpreadN = 0;
     bool currentNoLat = false;
     struct PmbParams { std::array<std::atomic<float>*, pmb::maxBands> on {}, freq {}, width {}, thr {}, ratio {}, range {}, mode {}, stereo {}, att {}, rel {}, knee {}, gain {}, solo {}, byp {}; } pp;

@@ -74,7 +74,8 @@ namespace ui
         auto white = tex ("white"), conc = tex ("concrete");
         struct C { float z; float side; bool mono; };
         std::vector<C> cols;
-        for (int i = 11; i >= 0; --i) for (float s : { -1.f, 1.f }) cols.push_back ({ 1.f + (float) i * 0.9f, s, i % 3 == 2 });
+        if (false) for (int i = 11; i >= 0; --i) for (float s : { -1.f, 1.f }) cols.push_back   // 2.6 : piliers retires (juges laids)
+             ({ 1.f + (float) i * 0.9f, s, i % 3 == 2 });
         const float f = W * 0.42f;
         for (auto& c : cols)
         {

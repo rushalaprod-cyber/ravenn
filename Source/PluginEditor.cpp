@@ -736,6 +736,7 @@ float Spectrum::binDb (const std::vector<float>& d, float f, double fs) const
 
 void Spectrum::timerCallback()
 {
+    if (proc.apvts.getRawParameterValue ("bypass")->load() > 0.5f) return;   // 2.6 : visualiseurs en pause quand ravenn est bypasse
     const int w0 = proc.specWrite.load (std::memory_order_acquire);
     // silence = crete sous -100 dBFS sur la derniere fenetre (pas de "plancher" affiche)
     auto peakOf = [&] (const std::array<float, RavennProcessor::specSize>& a)
@@ -1140,6 +1141,7 @@ void StereoView::mouseDrag (const juce::MouseEvent& e)
 
 void StereoView::timerCallback()
 {
+    if (proc.apvts.getRawParameterValue ("bypass")->load() > 0.5f) return;   // 2.6 : visualiseurs en pause quand ravenn est bypasse
     autoSpin += 0.004f;
     if (mode == 2)
     {
@@ -2006,6 +2008,7 @@ void DeEsserView::paint (juce::Graphics& g)
 
 void ClipGauge::timerCallback()
 {
+    if (proc.apvts.getRawParameterValue ("bypass")->load() > 0.5f) return;   // 2.6 : visualiseurs en pause quand ravenn est bypasse
     // lecture sans voler la valeur des barres LED : on lit le GR de l'oscilloscope
     const int w = (proc.scopeWrite.load() - 1 + RavennProcessor::scopeSize) % RavennProcessor::scopeSize;
     const float gr = juce::jmin (0.f, proc.scopeGr[(size_t) w].load());
@@ -2072,9 +2075,27 @@ void ClipGauge::paint (juce::Graphics& g)
 
 void GlueMeter::timerCallback()
 {
+    if (proc.apvts.getRawParameterValue ("bypass")->load() > 0.5f) return;   // 2.6 : visualiseurs en pause quand ravenn est bypasse
     const float gr = proc.glueGrAcc.exchange (0.f);
-    needle += (gr < needle ? 0.5f : 0.06f) * (gr - needle);
+    needle += (gr < needle ? 0.6f : 0.2f) * (gr - needle);   // 2.6 : retombe plus vite = plus vivant
+    // 2.6 : le visuel suit la musique : niveau rapide vs moyen -> impulsion sur les attaques
+    const float pk = proc.glueLvlAcc.exchange (0.f);
+    lvl += (pk > lvl ? 0.7f : 0.25f) * (pk - lvl);
+    lvlSlow += 0.04f * (lvl - lvlSlow);
+    const float hit = juce::jlimit (0.f, 1.f, (lvl - lvlSlow * 1.15f) * 6.f);
+    pulse = juce::jmax (hit, pulse * 0.82f);
     t += 1.f / 30.f;
+    // gouttes qui se detachent du pont (plus la glue est haute et plus ca tape, plus ca coule)
+    auto* pa = proc.apvts.getParameter ("glueAmt");
+    const float amt = pa != nullptr ? pa->getValue() : 0.f;
+    if (fieldW > 0 && amt > 0.15f && hit > 0.5f && drops.size() < 5 && juce::Random::getSystemRandom().nextFloat() < 0.35f + amt * 0.5f)
+    {
+        const float rad = (float) juce::jmin (fieldW, fieldH) * 0.18f;
+        drops.push_back ({ fieldW * 0.5f + (juce::Random::getSystemRandom().nextFloat() - 0.5f) * rad, fieldH * 0.5f + rad * 1.1f, 0.f,
+                           rad * (0.22f + 0.12f * juce::Random::getSystemRandom().nextFloat()) });
+    }
+    for (auto& d : drops) { d.vy += 0.045f; d.y += d.vy; }
+    drops.erase (std::remove_if (drops.begin(), drops.end(), [this] (const Drop& d) { return d.y - d.r > (float) fieldH; }), drops.end());
     repaint();
 }
 
@@ -2105,18 +2126,19 @@ void GlueMeter::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat().reduced (6.f * s);
     auto* pa = glueAmtParam (proc);
     const float amt = pa != nullptr ? pa->getValue() : 0.f;
-    const float grN = jlimit (0.f, 1.f, -needle / 8.f);      // 0..1 (8 dB = ecrasement complet)
+    const float grN = jlimit (0.f, 1.f, -needle / 4.f + 0.35f * pulse);   // 2.6 : reagit plus (4 dB = ecrasement complet, + attaques)
     const Colour acc = ui::violet;
 
     // --- champ de "metaballs" (demi resolution), eclaire comme une matiere noire brillante
     auto fr = r.withTrimmedTop (22.f * s).withTrimmedBottom (40.f * s);
     fr = fr.withSizeKeepingCentre (jmin (fr.getWidth(), fr.getHeight() * 1.15f), jmin (fr.getHeight(), fr.getWidth() * 0.85f));
     const int W = jmax (16, (int) (fr.getWidth() / 2.f)), H = jmax (12, (int) (fr.getHeight() / 2.f));
-    if (field.getWidth() != W || field.getHeight() != H) field = Image (Image::ARGB, W, H, true, SoftwareImageType());
+    if (field.getWidth() != W || field.getHeight() != H) { field = Image (Image::ARGB, W, H, true, SoftwareImageType()); drops.clear(); }
+    fieldW = W; fieldH = H;
     const float cx = W * 0.5f, cy = H * 0.5f;
     const float sep = W * (0.25f - 0.19f * amt);                            // la glue rapproche les gouttes
     const float squashX = 1.f + 0.2f * grN, squashY = 1.f - 0.24f * grN;   // la compression les ecrase
-    const float rad = (float) jmin (W, H) * (0.17f + 0.03f * amt);
+    const float rad = (float) jmin (W, H) * (0.17f + 0.03f * amt) * (1.f + 0.08f * pulse);   // respire avec les attaques
     struct B { float x, y, r; };
     const B bl[4] = {
         { cx - sep + 1.5f * std::sin (t * 1.3f), cy + 1.2f * std::sin (t * 0.9f), rad },
@@ -2131,6 +2153,11 @@ void GlueMeter::paint (juce::Graphics& g)
             if (b.r <= 0.01f) continue;
             const float dx = (x - b.x) / squashX, dy = (y - b.y) / squashY;
             v += b.r * b.r / (dx * dx + dy * dy + 0.3f);
+        }
+        for (const auto& d : drops)   // gouttes : etirees vers le haut (filet visqueux tant qu elles sont proches)
+        {
+            const float dx = x - d.x, dy = (y - d.y) / (1.f + 0.25f * d.vy);
+            v += d.r * d.r / (dx * dx + dy * dy + 0.3f);
         }
         return v;
     };
@@ -2476,6 +2503,7 @@ void PresetBrowser::refresh()
 void PresetBrowser::rebuildTiles()
 {
     tiles.clear();
+    scrollY = 0;
     const auto q = search.getText().trim().toLowerCase();
     auto addTile = [&] (const juce::String& name, const juce::String& cat)
     {
@@ -2520,8 +2548,15 @@ void PresetBrowser::resized()
     tileArea = a;
     const int cols = 3, th = px (38), gap = px (8);
     const int tw = (a.getWidth() - gap * (cols - 1)) / cols;
+    const int rows = (tiles.size() + cols - 1) / cols;
+    maxScroll = juce::jmax (0, rows * (th + gap) - gap - a.getHeight());
+    scrollY = juce::jlimit (0, maxScroll, scrollY);
     for (int i = 0; i < tiles.size(); ++i)
-        tiles[i]->setBounds (a.getX() + (i % cols) * (tw + gap), a.getY() + (i / cols) * (th + gap), tw, th);
+    {
+        const juce::Rectangle<int> r (a.getX() + (i % cols) * (tw + gap), a.getY() + (i / cols) * (th + gap) - scrollY, tw, th);
+        tiles[i]->setBounds (r);
+        tiles[i]->setVisible (a.contains (r));   // hors de la zone : cache (pas de debordement)
+    }
 }
 
 void PresetBrowser::paint (juce::Graphics& g)
@@ -2530,6 +2565,15 @@ void PresetBrowser::paint (juce::Graphics& g)
     const float s = (float) getWidth() / 1240.f;
     drawPanelFrame (g, panel.toFloat(), ui::cyan, s);
     drawPanelTitle (g, panel.toFloat(), "PRESETS", ui::cyan, s);
+    if (maxScroll > 0)
+    {   // 2.6 : barre de defilement discrete
+        const auto ta = tileArea.toFloat();
+        const float total = ta.getHeight() + (float) maxScroll, frac = ta.getHeight() / total;
+        auto track = juce::Rectangle<float> (ta.getRight() + 5.f * s, ta.getY(), 3.f * s, ta.getHeight());
+        g.setColour (ui::track); g.fillRoundedRectangle (track, 1.5f * s);
+        g.setColour (ui::cyan.withAlpha (0.8f));
+        g.fillRoundedRectangle (track.withHeight (track.getHeight() * frac).withY (ta.getY() + (ta.getHeight() - track.getHeight() * frac) * (float) scrollY / (float) maxScroll), 1.5f * s);
+    }
     if (tiles.isEmpty())
     {
         g.setColour (ui::dim);
@@ -2645,7 +2689,7 @@ RavennEditor::RavennEditor (RavennProcessor& p)
       monoBass  (p.apvts, "monoBass",  "MONO BASS",  ui::violet, tr ("Met les graves en mono sous la fréquence choisie.")),
       delta     (p.apvts, "delta",     "DELTA",      ui::red,    tr (helpDelta)),
       autoGain  (p.apvts, "autoGain",  "AUTO GAIN",  ui::green,  tr ("Compense le volume pour comparer honnêtement avec le bypass.")),
-      noLatency (p.apvts, "noLatency", "NO LATENCY", ui::amber,  tr ("Zéro latence : coupe le sur-échantillonnage, le lookahead et le pleurage.")),
+      noLatency (p.apvts, "noLatency", "no latency", ui::amber,  tr ("Zéro latence : coupe le sur-échantillonnage, le lookahead et le pleurage.")),
       bypass    (p.apvts, "bypass",    "BYPASS",     ui::red,    tr ("Coupe tout le traitement (fondu sans clic, latence conservée).")),
       body      (p.apvts, "body",      "BODY",       ui::cyan,   tr ("La couleur de base de MONSTER : bosse à 60 Hz et Side +1 dB. Coupé par défaut.")),
       limOn     (p.apvts, "limOn",     "LIMITER",    ui::cyan,   tr ("Active le limiteur final.")),
@@ -2777,7 +2821,12 @@ RavennEditor::RavennEditor (RavennProcessor& p)
     addAndMakeVisible (appearanceBtn);
     appearanceBtn.setButtonText ("appearance");
     appearanceBtn.setTooltip (tr ("Thème, couleur d'accent, image de fond, style des potards, taille de la fenêtre et onglets affichés."));
-    appearanceBtn.onClick = [this] { showAppearanceMenu(); };
+    // 2.6 : panneau d apparence (vignettes, couleur / style / fond separes, looks enregistres)
+    addChildComponent (appearancePanel);
+    appearancePanel.onApply = [this] { applyAppearance(); };
+    appearancePanel.onScale = [this] (float sc) { setSize (juce::roundToInt (baseW * sc), juce::roundToInt (baseH * sc)); };
+    appearancePanel.onClose = [this] { appearancePanel.setVisible (false); };
+    appearanceBtn.onClick = [this] { appearancePanel.refresh(); appearancePanel.setVisible (! appearancePanel.isVisible()); appearancePanel.toFront (false); };
     pmbView.addAndMakeVisible (mbAutoBtn);
     pmbView.addAndMakeVisible (mbResetBtn);
     pmbView.learnBtn = &mbAutoBtn; pmbView.resetBtn = &mbResetBtn;
@@ -2882,11 +2931,16 @@ RavennEditor::RavennEditor (RavennProcessor& p)
     rebuildVoiceBox();
     struct DP { const char* name; float lo, hi, q; };
     static const DP d3Presets[] = {
-        { "Air seulement", 6000.f, 20000.f, 0.7f }, { "Haut-médium", 2000.f, 8000.f, 0.8f }, { "Large", 800.f, 16000.f, 0.6f },
+        { "Air seulement", 6000.f, 20000.f, 0.7f }, { "Haut-médium", 2000.f, 8000.f, 0.8f }, { "Large", 800.f, 20000.f, 0.6f },
         { "Médium", 500.f, 4000.f, 0.7f }, { "Tout sauf les graves", 250.f, 20000.f, 0.6f }, { "Doux", 1500.f, 12000.f, 0.5f } };
     d3PresetBox.setTextWhenNothingSelected (tr ("Plages 3D…"));
     d3PresetBox.setTooltip (tr ("Choisis la zone où la 3D agit : FROM, TO et Q se règlent tout seuls."));
     for (int i = 0; i < (int) std::size (d3Presets); ++i) d3PresetBox.addItem (tr (d3Presets[i].name), i + 1);
+    {   // 2.6 : le preset de la plage 3D affiche celui qui correspond aux reglages (defaut = "large")
+        const float lo = proc.apvts.getRawParameterValue ("depth3dFreq")->load(), hi = proc.apvts.getRawParameterValue ("depth3dHi")->load();
+        for (int i = 0; i < (int) std::size (d3Presets); ++i)
+            if (std::abs (d3Presets[i].lo - lo) < 1.f && std::abs (d3Presets[i].hi - hi) < 1.f) d3PresetBox.setSelectedId (i + 1, juce::dontSendNotification);
+    }
     d3PresetBox.onChange = [this]
     {
         const int i = d3PresetBox.getSelectedId() - 1;
@@ -3076,6 +3130,8 @@ RavennEditor::RavennEditor (RavennProcessor& p)
     // un bouton RESET par partie (coin haut droit de chaque panneau)
     for (auto& pn : panels)
     {
+        // 2.6 : pas de reset sur les panneaux qui ne font qu afficher (ex. glue meter)
+        if (pn.title.endsWith ("METER") && pn.title != "CLIPPER METER") continue;
         auto* b = sectionResets.add (new juce::TextButton (juce::String::fromUTF8 ("\xe2\x86\xba")));
         b->getProperties().set ("panel", pn.title);
         b->setTooltip (tr ("Remet cette partie à zéro (annulable)."));
@@ -3091,7 +3147,7 @@ RavennEditor::RavennEditor (RavennProcessor& p)
     setSize (juce::roundToInt (baseW * juce::jlimit (0.75f, 1.5f, ui::appearance.scale)), juce::roundToInt (baseH * juce::jlimit (0.75f, 1.5f, ui::appearance.scale)));
 
     // 2.3b : interface allegee. Ces reglages restent (compatibilite des presets) mais quittent l ecran.
-    for (auto* c : std::initializer_list<juce::Component*> { &analog, &voiceFocus, &depth3dFreq, &depth3dHi, &depth3dQ, &spaceLow, &space, &spaceSize, &noLatency,
+    for (auto* c : std::initializer_list<juce::Component*> { &analog, &voiceFocus, &depth3dFreq, &depth3dHi, &depth3dQ, &spaceLow, &space, &spaceSize, &delta,
                                                              &glueOn, &glueAuto, &glueThr, &glueMakeup, &glueRel, &glueHpf })
     {
         for (auto& pr : pageOf) if (pr.first == c) pr.second = -1;
@@ -3150,9 +3206,15 @@ void RavennEditor::moment()
 void RavennEditor::mouseDown (const juce::MouseEvent& e)
 {
     // l editeur recoit aussi les clics des boutons (ecoute de toute la fenetre) : on ne reagit qu au clic sur lui-meme
-    if (e.eventComponent != this) return;
+    // 2.6 : un clic sur l etiquette la ferme ; sinon on ne reagit qu aux clics hors des commandes
+    if (e.eventComponent == &about) { about.setVisible (false); return; }
+    if (e.eventComponent != this && (dynamic_cast<juce::Button*> (e.eventComponent) != nullptr
+                                     || dynamic_cast<juce::Slider*> (e.eventComponent) != nullptr
+                                     || dynamic_cast<juce::ComboBox*> (e.eventComponent) != nullptr)) return;
+    const auto pos = e.getEventRelativeTo (this).getPosition();
+    if (about.isVisible() && ! about.getBounds().contains (pos)) { about.setVisible (false); return; }
     // clic sur "ravenn" : etiquette d'informations au milieu (re-clic sur l'etiquette = fermer)
-    if (logoArea.contains (e.getPosition()))
+    if (logoArea.contains (pos))
     {
         about.setBounds (getLocalBounds().withSizeKeepingCentre (juce::roundToInt (getWidth() * 0.34f), juce::roundToInt (getHeight() * 0.36f)));
         about.setVisible (! about.isVisible());
@@ -3456,6 +3518,33 @@ void RavennEditor::timerCallback()
     if (rt != refText || st != scText) { refText = rt; scText = st; if (page == 4) repaint(); }
 }
 
+// 2.6 : fond choisi par l utilisateur : image importee (assombrie) ou teinte de la couleur d accent
+void RavennEditor::drawUserBackground (juce::Graphics& g, int w, int h)
+{
+    using namespace juce;
+    const auto& a = ui::appearance;
+    const auto area = Rectangle<float> (0, 0, (float) w, (float) h);
+    if (a.bgImage.isNotEmpty())
+    {
+        if (userBgPath != a.bgImage) { userBgPath = a.bgImage; userBg = ImageFileFormat::loadFrom (File (a.bgImage)); }
+        if (userBg.isValid())
+        {
+            g.setOpacity (0.55f);
+            g.drawImage (userBg, area, RectanglePlacement::fillDestination);
+            g.setOpacity (1.f);
+            g.setGradientFill (ColourGradient (Colours::black.withAlpha (0.25f), area.getCentreX(), area.getHeight() * 0.35f,
+                                               Colours::black.withAlpha (0.8f), 0.f, area.getBottom(), true));
+            g.fillRect (area);
+        }
+    }
+    else if (a.cover && ui::venom())
+    {
+        g.setGradientFill (ColourGradient (ui::violet.withAlpha (0.20f), area.getCentreX(), 0.f,
+                                           Colours::transparentBlack, area.getCentreX(), area.getHeight() * 0.85f, false));
+        g.fillRect (area);
+    }
+}
+
 void RavennEditor::buildBackground (float pxScale)
 {
     using namespace juce;
@@ -3474,6 +3563,7 @@ void RavennEditor::buildBackground (float pxScale)
         const auto vp = page == homePage ? orb.getBounds().toFloat().getCentre().withY ((float) orb.getY() + orb.orbArea().getCentreY())
                                          : Point<float> ((float) w * 0.4f, (float) h * 0.45f);
         ui::drawVenomBackground (g, Rectangle<float> (0, 0, (float) w, (float) h), vp, s);
+        drawUserBackground (g, w, h);
         for (auto& pnl : panels)
         {
             if (pnl.page != page || pnl.area.isEmpty()) continue;
@@ -3501,6 +3591,7 @@ void RavennEditor::buildBackground (float pxScale)
         g.drawImageAt (bl, 0, 0);
         g.setOpacity (1.f);
     }
+    drawUserBackground (g, w, h);
     g.setColour (Colour (0xff04122a).withAlpha (0.30f));
     g.fillAll();
     g.setGradientFill (ColourGradient (Colours::transparentBlack, (float) w * 0.5f, (float) h * 0.4f,
@@ -3660,12 +3751,12 @@ void RavennEditor::paint (juce::Graphics& g)
         const float cpu = proc.cpuLoad.load() * 100.f;
         const double fsr = proc.getSampleRate() > 0 ? proc.getSampleRate() : 48000.0;
         const double latMs = 1000.0 * (double) proc.getLatencySamples() / fsr;
-        auto ir = Rectangle<float> (866.f * s, 18.f * s, 104.f * s, 34.f * s);
+        auto ir = Rectangle<float> (908.f * s, 18.f * s, 62.f * s, 34.f * s);
         g.setFont (ui::font (10.5f * s));
         g.setColour (cpu > 60.f ? ui::red : ui::dim);
         g.drawText ("cpu " + String (roundToInt (cpu)) + " %", ir.removeFromTop (ir.getHeight() * 0.5f), Justification::centredRight);
         g.setColour (ui::dim);
-        g.drawText ("latency " + String (latMs, 1) + " ms", ir, Justification::centredRight);
+        g.drawText ("lat " + String (latMs, 1) + " ms", ir, Justification::centredRight);
     }
     auto tag = [&] (Component& c, const String& t)
     {
@@ -3749,14 +3840,15 @@ void RavennEditor::resized()
     redoBtn.setBounds (R (302, 18, 46, 34));
     resetBtn.setBounds (R (350, 18, 54, 34));
     prevBtn.setBounds (R (410, 18, 28, 34));
-    presetBox.setBounds (R (440, 18, 180, 34));
-    presetNameBtn.setBounds (R (440, 18, 180, 34));
+    presetBox.setBounds (R (440, 18, 150, 34));
+    presetNameBtn.setBounds (R (440, 18, 150, 34));
     browser.setBounds (getLocalBounds().withTrimmedTop (roundToInt (70 * s)));
-    nextBtn.setBounds (R (622, 18, 28, 34));
-    saveBtn.setBounds (R (654, 18, 56, 34));
-    folderBtn.setBounds (R (712, 18, 76, 34));
-    importBtn.setBounds (R (790, 18, 66, 34));
-    noLatency.setBounds (R (862, 18, 108, 34));
+    nextBtn.setBounds (R (592, 18, 28, 34));
+    saveBtn.setBounds (R (624, 18, 56, 34));
+    folderBtn.setBounds (R (682, 18, 72, 34));
+    importBtn.setBounds (R (756, 18, 66, 34));
+    noLatency.setBounds (R (826, 18, 80, 34));   // 2.6 : en haut (avant : dans le menu apparence)
+    appearancePanel.setBounds (getLocalBounds());
     bypass.setBounds (R (974, 18, 86, 34));
     for (int i = 0; i < slotBtns.size(); ++i) slotBtns[i]->setBounds (R (1066 + 30.f * (float) i, 18, 30, 34));
     copyBtn.setBounds (R (1188, 18, 40, 34));

@@ -4,6 +4,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
 #include <cstdio>
+#include <array>
 
 static void setP (RavennProcessor& p, const char* id, float v)
 {
@@ -76,6 +77,103 @@ int main()
     juce::ScopedJuceInitialiser_GUI init;
     int failures = 0;
     auto check = [&] (bool ok) { if (! ok) ++failures; return ok ? "OK" : "ECHEC"; };
+
+    // --- 2.6 : AUDIT DE LARGEUR : rapport Side / Mid par bande, entree vs sortie, reglages par defaut
+    //     (RAVENN_WIDTH_AUDIT=1 : seulement cet audit, avec le detail etage par etage)
+    {
+        const bool auditOnly = juce::SystemStats::getEnvironmentVariable ("RAVENN_WIDTH_AUDIT", {}).isNotEmpty();
+        juce::AudioBuffer<float> src;
+        double fsW = 48000.0;
+        {
+            juce::File wf (juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("ravenn-tests/ravenn-test-beat.wav"));
+            juce::WavAudioFormat wav;
+            if (auto in = std::unique_ptr<juce::InputStream> (wf.createInputStream()))
+                if (auto rd = std::unique_ptr<juce::AudioFormatReader> (wav.createReaderFor (in.release(), true)))
+                {
+                    fsW = rd->sampleRate;
+                    src.setSize (2, (int) std::min<juce::int64> (rd->lengthInSamples, (juce::int64) (fsW * 12)));
+                    rd->read (&src, 0, src.getNumSamples(), 0, true, true);
+                }
+        }
+        if (src.getNumSamples() == 0)
+        {   // pas de fichier : bruit stereo partiellement correle
+            src.setSize (2, (int) (fsW * 8)); juce::Random rnd (7);
+            for (int i = 0; i < src.getNumSamples(); ++i)
+            { const float a = rnd.nextFloat() * 2.f - 1.f, b = rnd.nextFloat() * 2.f - 1.f;
+              src.setSample (0, i, 0.25f * a); src.setSample (1, i, 0.25f * (0.6f * a + 0.8f * b)); }
+        }
+        // S/M (dB) par bande : <150, 150-2k, 2k-8k, >8k (filtres du 2e ordre sur M et S)
+        auto smBands = [fsW] (const juce::AudioBuffer<float>& b, int skip, std::array<double, 4>& out)
+        {
+            using C = juce::dsp::IIR::Coefficients<float>;
+            const std::array<std::pair<double, double>, 4> edges { { { 0, 150 }, { 150, 2000 }, { 2000, 8000 }, { 8000, 0 } } };
+            for (int k = 0; k < 4; ++k)
+            {
+                juce::dsp::IIR::Filter<float> mh, ml, sh, sl;
+                const bool hp = edges[(size_t) k].first > 0, lp = edges[(size_t) k].second > 0;
+                if (hp) { mh.coefficients = C::makeHighPass (fsW, (float) edges[(size_t) k].first); sh.coefficients = C::makeHighPass (fsW, (float) edges[(size_t) k].first); }
+                if (lp) { ml.coefficients = C::makeLowPass (fsW, (float) edges[(size_t) k].second); sl.coefficients = C::makeLowPass (fsW, (float) edges[(size_t) k].second); }
+                double em = 0, es = 0;
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                {
+                    float m = 0.5f * (b.getSample (0, i) + b.getSample (1, i)), s = 0.5f * (b.getSample (0, i) - b.getSample (1, i));
+                    if (hp) { m = mh.processSample (m); s = sh.processSample (s); }
+                    if (lp) { m = ml.processSample (m); s = sl.processSample (s); }
+                    if (i >= skip) { em += (double) m * m; es += (double) s * s; }
+                }
+                out[(size_t) k] = 10.0 * std::log10 ((es + 1e-20) / (em + 1e-20));
+            }
+        };
+        auto process = [&] (std::vector<std::pair<const char*, float>> prm)
+        {
+            RavennProcessor p;
+            for (auto& [id, v] : prm) setP (p, id, v);
+            p.prepareToPlay (fsW, 512);
+            juce::AudioBuffer<float> b (src);
+            juce::MidiBuffer midi;
+            for (int pos = 0; pos < b.getNumSamples(); pos += 512)
+            {
+                const int n = std::min (512, b.getNumSamples() - pos);
+                juce::AudioBuffer<float> blk (b.getArrayOfWritePointers(), 2, pos, n);
+                p.processBlock (blk, midi);
+            }
+            std::array<double, 4> r {}; smBands (b, (int) fsW, r); return r;
+        };
+        std::array<double, 4> ref {}; smBands (src, (int) fsW, ref);
+        auto line = [&] (const char* name, const std::array<double, 4>& r)
+        { std::printf ("  %-18s %+5.1f %+5.1f %+5.1f %+5.1f dB (ecart / entree : %+4.1f %+4.1f %+4.1f %+4.1f)\n", name, r[0], r[1], r[2], r[3],
+                       r[0] - ref[0], r[1] - ref[1], r[2] - ref[2], r[3] - ref[3]); };
+        std::printf ("Audit de largeur (S/M par bande : <150 | 150-2k | 2k-8k | >8k)\n");
+        line ("entree", ref);
+        const auto def = process ({});
+        line ("defaut", def);
+        double worst = 0; for (int k = 1; k < 4; ++k) worst = std::min (worst, def[(size_t) k] - ref[(size_t) k]);
+        std::printf ("%-22s perte max %.1f dB  %s\n", "Largeur conservee", worst, check (worst > -0.5));
+        if (auditOnly)
+        {
+            line ("bypass", process ({ { "bypass", 1 } }));
+            line ("noLatency", process ({ { "noLatency", 1 } }));
+            line ("intensity 100", process ({ { "intensity", 100 } }));
+            line ("width 150", process ({ { "width", 150 } }));
+            line ("wings 60", process ({ { "wings", 60 } }));
+            line ("3d 60", process ({ { "depth3d", 60 } }));
+            line ("talon 60", process ({ { "talon", 60 } }));
+            line ("clip 0", process ({ { "clip", 0 } }));
+            line ("glue 60", process ({ { "glueAmt", 60 } }));
+            return failures;
+        }
+    }
+
+    // --- 2.6 : chaque preset d usine n utilise que des reglages qui existent
+    {
+        RavennProcessor p;
+        juce::StringArray bad;
+        for (auto& n : p.presets.getFactoryNames())
+            for (auto& [id, v] : p.presets.getFactoryValues (n))
+                if (p.apvts.getParameter (id) == nullptr) bad.add (n + ":" + id);
+        std::printf ("%-22s %d preset(s), inconnus : %s  %s\n", "Presets usine", p.presets.getFactoryNames().size(),
+                     bad.isEmpty() ? "aucun" : bad.joinIntoString (", ").toRawUTF8(), check (bad.isEmpty()));
+    }
 
     struct Case { const char* name; std::vector<std::pair<const char*, float>> params; bool ceiling; };
     std::vector<Case> cases = {
@@ -932,15 +1030,19 @@ int main()
         RavennProcessor p;
         setP (p, "clip", 4); setP (p, "talon", 45); setP (p, "wings", 30); setP (p, "monoBass", 1); setP (p, "limGain", 3);
         setP (p, "depth", 20); setP (p, "analog", 25); setP (p, "width", 120); setP (p, "tilt", 1.5f); setP (p, "glueAmt", 60);
+        // 2.6 : quelques bandes Pro-MB pour la capture (une en mid, une desactivee)
+        setP (p, "mbOn", 1); setP (p, "pmbOn1", 1); setP (p, "pmbFreq1", 90); setP (p, "pmbOn2", 1); setP (p, "pmbFreq2", 1500); setP (p, "pmbStereo2", 1);
+        setP (p, "pmbOn3", 1); setP (p, "pmbFreq3", 7000); setP (p, "pmbByp3", 1); setP (p, "pmbMode3", 2);
         run (p, 48000.0, 512, 0.8f, 6.0);
         std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
         setP (p, "intensity", 80);
-        for (int pg = 0; pg < 13; ++pg)
+        for (int pg = 0; pg < 14; ++pg)
         {
             if (auto* re = dynamic_cast<RavennEditor*> (ed.get()))
             {
                 if (pg == 5) re->selectBand (1);
                 if (pg == 12) { re->closeOverlays(); re->setPage (9); }   // 2.2 : accueil VENOM
+                else if (pg == 13) { re->showAppearance(); }   // 2.6 : panneau d apparence
                 else if (pg < 9) re->setPage (pg);
                 else if (pg == 9) re->showPresetBrowser (true);
                 else

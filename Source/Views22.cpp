@@ -92,6 +92,7 @@ juce::Rectangle<float> OrbView::orbArea() const
 
 void OrbView::timerCallback()
 {
+    if (proc.apvts.getRawParameterValue ("bypass")->load() > 0.5f) return;   // 2.6 : visualiseurs en pause quand ravenn est bypasse
     if (! isShowing()) return;
     const float pk = proc.orbPeakAcc.exchange (0.f);
     level += 0.35f * (juce::jlimit (0.f, 1.f, pk) - level);

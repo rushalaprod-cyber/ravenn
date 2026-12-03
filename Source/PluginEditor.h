@@ -76,8 +76,12 @@ namespace ui
         juce::Colour accent;          // transparent = couleur du theme
         bool cover = false;
         int knobStyle = 4;            // 0 = titane, 1 = minimal, 2 = neon, 3 = ascension, 4 = venom (defaut 2.2)
-        juce::BigInteger hiddenTabs;  // bit = page masquee
+        juce::BigInteger hiddenTabs;  // (2.6 : plus utilise, tous les onglets restent visibles)
         float scale = 1.f;
+        juce::String bgImage;         // 2.6 : image de fond choisie (chemin), vide = aucune
+        juce::StringArray bgHistory;  // 2.6 : images deja utilisees (comme des presets)
+        struct Look { juce::String name; int style = 4; juce::Colour accent; bool cover = false; juce::String bgImage; };
+        juce::Array<Look> looks;      // 2.6 : combinaisons enregistrees par l utilisateur
     };
     inline Appearance appearance;
     juce::StringArray themeNames();
@@ -437,7 +441,7 @@ public:
     explicit ClipWave (RavennProcessor& p) : proc (p) { startTimerHz (40); }
     void paint (juce::Graphics&) override;
 private:
-    void timerCallback() override { repaint(); }
+    void timerCallback() override { if (proc.apvts.getRawParameterValue ("bypass")->load() < 0.5f) repaint(); }
     RavennProcessor& proc;
 };
 
@@ -467,7 +471,10 @@ public:
 private:
     void timerCallback() override;
     RavennProcessor& proc;
-    float needle = 0.f, t = 0.f, startVal = 0.f;
+    float needle = 0.f, t = 0.f, startVal = 0.f, lvl = 0.f, lvlSlow = 0.f, pulse = 0.f;
+    struct Drop { float x, y, vy, r; };
+    std::vector<Drop> drops;
+    int fieldW = 0, fieldH = 0;
     juce::Image field;
 };
 
@@ -528,6 +535,11 @@ public:
     explicit PresetBrowser (RavennProcessor& p);
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+    {   // 2.6 : la liste defile a la molette quand elle depasse
+        scrollY = juce::jlimit (0, maxScroll, scrollY - juce::roundToInt (w.deltaY * 220.f));
+        resized(); repaint();
+    }
     void refresh();
     std::function<void()> onClose, onSave, onImport, onExport;
     void syncSelection();
@@ -540,6 +552,7 @@ private:
     juce::OwnedArray<juce::TextButton> catBtns, tiles;
     juce::String category { "all" };
     juce::Rectangle<int> panel, tileArea;
+    int scrollY = 0, maxScroll = 0;
 };
 
 //==============================================================================
@@ -569,6 +582,8 @@ private:
     int nodeAt (juce::Point<float> p) const;
     int bandAt (juce::Point<float> p) const;
     juce::Point<float> nodePos (int b) const;
+    juce::Point<float> handlePos (int b) const;
+    int handleAt (juce::Point<float> p) const;
     juce::Colour bandColour (int b) const;
     float bandResponseDb (int b, float f) const;
 
@@ -582,8 +597,9 @@ private:
     juce::OwnedArray<NeonKnob> knobs;
     std::unique_ptr<Segmented> mode, stereoSeg;
     juce::OwnedArray<Pill> pills;
-    bool dragThr = false;
-    juce::TextButton removeBtn;
+    bool dragThr = false, dragFreqOnly = false;
+    int hoverHandle = -1;
+    juce::TextButton removeBtn, bypassBtn;
     Pill onPill, autoPill;
     NeonKnob mixKnob;
 };
@@ -626,6 +642,8 @@ private:
 };
 
 //==============================================================================
+#include "AppearancePanel.h"
+
 class RavennEditor : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer
 {
 public:
@@ -640,7 +658,8 @@ public:
     void showOverlay (juce::Component& c);
     void showPresetBrowser (bool show) { browser.refresh(); browser.setVisible (show); browser.toFront (false); }
     void selectBand (int b) { spectrum.selectedBand = b; }
-    void closeOverlays() { stemDialog.setVisible (false); changes.setVisible (false); browser.setVisible (false); }
+    void showAppearance() { appearancePanel.refresh(); appearancePanel.setVisible (true); appearancePanel.toFront (false); }
+    void closeOverlays() { appearancePanel.setVisible (false); stemDialog.setVisible (false); changes.setVisible (false); browser.setVisible (false); }
     void showTestOverlay (int which)  // 0 = stem dialog, 1 = changements (captures de test)
     {
         browser.setVisible (false);
@@ -733,6 +752,7 @@ private:
     Segmented widthMode, punchMode;
     OutFader outFader;
     juce::TextButton appearanceBtn, mbAutoBtn, mbResetBtn;
+    AppearancePanel appearancePanel;
     juce::OwnedArray<juce::TextButton> sectionResets;
     void resetSection (const juce::String& panelTitle);
     void showAppearanceMenu();
@@ -812,7 +832,9 @@ private:
     std::vector<Panel> panels;
     std::vector<std::pair<juce::Component*, int>> pageOf;
     juce::Rectangle<int> header, logoArea, tabArea, refInfoArea, scInfoArea, dsInfoArea;
-    juce::Image background, ravenImg, ravenCrisp, coverImg, ravenSoft;
+    juce::Image background, ravenImg, ravenCrisp, coverImg, ravenSoft, userBg;
+    juce::String userBgPath;
+    void drawUserBackground (juce::Graphics&, int w, int h);
     juce::String shownPreset, refText, scText;
     int shownAB = -1, page = 0, bgPage = -1;
     float bgScale = 0.f;
