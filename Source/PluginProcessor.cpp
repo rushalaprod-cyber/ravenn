@@ -112,7 +112,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
     };
     dB  ("in",       "In",           -15.f, 15.f, 0.f);
     pct ("talon",    "Talon",        100.f, 0.f);
-    pct ("wings",     "Wings",        100.f, 0.f);
+    pct ("wings",     "Width",        100.f, 0.f);   // 2.7 : WIDTH (stereo space), id inchange pour les automations
     choice ("wingsBand", "Wings Band", { "MID", "HI MID", "HIGH", "FULL" }, 0);
     dB  ("clip",     "Clipper",      -15.f, 15.f, 0.f);
     toggle ("link",  "Link",         false);
@@ -126,7 +126,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
     dB  ("lowShelf", "Low",          -6.f, 6.f, 0.f);
     dB  ("air",      "Air",           0.f, 6.f, 0.f);
     choice ("eqPos", "EQ Position",  { "PRE", "POST" }, 0);
-    pct ("width",    "Width",        200.f, 100.f);
+    pct ("width",    "Width Trim",   200.f, 100.f);
     toggle ("monoBass", "Mono Bass", false);
     hz  ("monoFreq", "Mono Freq",    20.f, 300.f, 100.f, 120.f);
     pct ("mix",      "Mix",          100.f, 100.f);
@@ -191,7 +191,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
     pct ("airHigh",  "High Air",      100.f, 0.f);
     dB  ("voice",    "Voice Presence", -6.f, 6.f, 0.f);
     hz  ("voiceFreq","Voice Freq",    800.f, 6000.f, 2500.f, 2500.f);
-    pct ("depth3d",  "3D Depth",      100.f, 0.f);
+    pct ("depth3d",  "3D",            100.f, 0.f);
     pct ("space",    "Space",         100.f, 0.f);
     pct ("spaceSize","Space Size",    100.f, 40.f);
     pct ("scDepth",  "Voice Sidechain", 100.f, 0.f);
@@ -538,7 +538,7 @@ void RavennProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     stabilizer.prepare (sampleRate);
     mbComp.prepare (sampleRate);
     pmbEngine.prepare (sampleRate);
-    spread.prepare (sampleRate);
+    spread.prepare (sampleRate); stereoSpace.prepare (sampleRate);
     widthKeeper.prepare (sampleRate); wingsLift.prepare (300.0, sampleRate); d3Lift.prepare (2500.0, sampleRate);
     glue.prepare (sampleRate);
     for (auto* w : { &mbWIn, &mbWOut })
@@ -611,7 +611,7 @@ void RavennProcessor::updateLatency (int osIdx, int lookSamples, bool wowOn, boo
     const int lat = (int) std::lround (oversamplers[(size_t) osIdx]->getLatencyInSamples())
                   + lookSamples + (wowOn ? gdsp::Wow::baseSamples (baseRate) : 0)
                   + (specOn ? gdsp::SpectralEngine::latencyFor (baseRate) : 0)
-                  + (currentNoLat ? 0 : gdsp::Spread::latency());   // 2.3b : stereo spectrale
+                  + (currentNoLat ? 0 : gdsp::StereoSpace::latency());   // 2.3b : stereo spectrale
     dryDelay.reset();
     dryDelay.setDelay ((float) lat);
     // la latence est annoncee a l'hote depuis le thread de l'interface (linkTick) ou prepareToPlay :
@@ -648,7 +648,7 @@ void RavennProcessor::resetFilters()
     stabilizer.reset();
     mbComp.reset();
     pmbEngine.reset();
-    spread.reset();
+    spread.reset(); stereoSpace.reset();
     widthKeeper.reset();
     glue.reset();
     deEsser.reset();
@@ -1022,46 +1022,33 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
     const bool voiceOn = std::abs (p.voice->load()) > 0.01f;
     const double vFreq = p.voiceFreq->load();
     // 2.3b : dose de stereo spectrale : WINGS (moyenne du bloc precedent), WIDTH, 3D ; lissee ~60 ms
-    if (wingsSpreadN > 0) { wingsSpread = wingsSpreadAcc / (double) wingsSpreadN; wingsSpreadAcc = 0.0; wingsSpreadN = 0; }
-    else wingsSpread = 0.0;
-    const double spreadA = 1.0 - std::exp (-1.0 / (0.06 * baseRate));
-    const double spEnvA = 1.0 - std::exp (-1.0 / (0.5 * baseRate));
-    const double wingsK = 1.2 * mask + 0.5 * i4;
+    // 2.7 : STEREO SPACE. Deux commandes : WIDTH (parametre "wings", + ancien width > 100 %) et 3D.
+    // Elargit la stereo existante (Side seul, gains reels par bande), le Mid n est jamais touche.
+    const double ssWidth = juce::jlimit (0.0, 1.0, mask + 0.4 * i4 + (widthBands ? 0.0 : juce::jmax (0.0, p.width->load() * 0.01 - 1.0)));
+    stereoSpace.setAmounts (ssWidth, d3);
+    const double wingsK = 1.2 * ssWidth;   // repli sans latence : plateau du Side
     d3Lift.lp.set (juce::jlimit (200.0, 8000.0, (double) p.depth3dFreq->load()), baseRate);   // 2.6 : la plage 3D choisie (defaut "large" = 800 Hz)   // 2.6 : WINGS = plateau du Side au-dessus de 300 Hz (+ INTENSITY)
     for (int i = 0; i < n; ++i)
     {
         const double wd = rWidth.next(), dd = r3d.next(), fo = rFocus.next();
-        double spreadTarget = 0.0;
         if (nch == 2)
         {
             double M = (ch[0][i] + ch[1][i]) * 0.5;
             double S = (ch[0][i] - ch[1][i]) * 0.5;
-            // 2.6 : la source est-elle deja stereo ? (rapport S/M lisse ~0,5 s)
-            spM2 += spEnvA * (M * M - spM2); spS2 += spEnvA * (S * S - spS2);
             if (widthBands)
             {
                 if (imgOn) S = imager.process (S, imgW);
-                const double ex = 0.5 * (juce::jmax (0.0, imgW[1] - 1.0) + juce::jmax (0.0, imgW[2] - 1.0));
-                spreadTarget += 0.62 * ex;
             }
-            else { widthPro.process (M, S, wd); spreadTarget += 1.8 * juce::jmax (0.0, wd - 1.0); }
+            else if (wd < 1.0) S *= wd;   // 2.7 : l ancien WIDTH ne sert plus qu a resserrer (au-dessus : STEREO SPACE)
             const double hp = sideHP.process (S);
             if (monoBass) S = hp;
             if (voiceOn) M = voicePeak.process (M);
             if (fo > 0.0) voiceFocus.process (M, S, fo, vFreq);
-            // 2.6 : WINGS et 3D d abord par EQ du Side (le plus naturel), la stereo spectrale ne fait plus qu un
-            // complement discret, surtout utile sur les sources mono
-            S = wingsLift.process (S, wingsK);
-            S = d3Lift.process (S, 1.6 * dd);
-            // stereo spectrale : dose pleine sur une source mono (rien d autre ne peut l ouvrir),
-            // legere sur une source deja stereo (l EQ du Side suffit, plus naturel)
-            const double smDb = 10.0 * std::log10 ((spS2 + 1e-12) / (spM2 + 1e-12));
-            const double mononess = juce::jlimit (0.0, 1.0, (-12.0 - smDb) / 18.0);
-            spreadTarget += (0.6 + 0.8 * mononess) * dd + 0.8 * spaceAmt + (0.7 + 0.8 * mononess) * wingsSpread;   // 3D DEPTH (+ ancien SPACE) et WINGS : meme stereo spectrale
-            if (! currentNoLat)
-            {
-                spreadSm += spreadA * (juce::jlimit (0.0, 1.6, spreadTarget) - spreadSm);   // 2.4b : 1.6 x 0.5 = +/-80 % max par canal
-                spread.process (M, S, spreadSm);
+            if (! currentNoLat) stereoSpace.process (M, S);
+            else
+            {   // repli sans latence : plateau du Side (WIDTH au-dessus de 300 Hz, 3D au-dessus de la plage 3D)
+                S = wingsLift.process (S, wingsK);
+                S = d3Lift.process (S, 1.6 * dd);
             }
             widthKeeper.measure (0, M, S);
             ch[0][i] = (float) (M + S);
@@ -1070,7 +1057,7 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
         else
         {
             if (voiceOn) ch[0][i] = (float) voicePeak.process (ch[0][i]);
-            if (! currentNoLat) { double m0 = ch[0][i], s0 = 0.0; spread.process (m0, s0, 0.0); ch[0][i] = (float) m0; }
+            if (! currentNoLat) { double m0 = ch[0][i], s0 = 0.0; stereoSpace.process (m0, s0); ch[0][i] = (float) m0; }
         }
     }
     rWidth.finish(); r3d.finish(); rFocus.finish();
@@ -1332,7 +1319,8 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
             // THE MASK (cale sur MONSTER) : Side seul, saturation impaire + gain
             double rest = 0;
             const double b = maskF.process (S, rest, M);
-            if (ma > 0.0)
+            juce::ignoreUnused (ma);
+            if (false)   // 2.7 : WINGS = STEREO SPACE (etage 4) ; l ancienne ouverture n est plus utilisee
             {
                 // WINGS : ouverture du Side + copie decorrelee du centre de la bande (vraie largeur,
                 // s'annule en mono), dosee par le demasquage et la place restante sous la garde mono

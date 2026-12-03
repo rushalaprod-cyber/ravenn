@@ -2607,7 +2607,7 @@ namespace
 RavennEditor::RavennEditor (RavennProcessor& p)
     : AudioProcessorEditor ((ui::loadAppearance(), p)), proc (p),
       mouth    (p.apvts, "talon",    "TALON",      ui::red,    tr ("TALON : la griffe. Saturation à harmoniques paires qui épaissit le son et mord plus fort quand tu montes l'entrée.")),
-      mask     (p.apvts, "wings",     "WINGS",      ui::violet, tr ("WINGS : les ailes s'ouvrent. Ouvre les côtés dans la bande choisie (jusqu'à +7 dB) et ajoute une vraie largeur décorrélée qui s'annule en mono. Démasquage : plus le centre est chargé (voix, kick, basse), plus les côtés s'écartent. Garde mono : jamais plus de 90 % du centre, un son mono reste mono.")),
+      mask     (p.apvts, "wings",     "WIDTH",      ui::violet, tr ("WIDTH : élargit la stéréo qui existe déjà. Les instruments partent vers l'extérieur et l'ambiance s'ouvre. Le centre n'est jamais touché (le mono reste identique), les graves sous 120 Hz restent au milieu, jamais d'opposition de phase.")),
       depth    (p.apvts, "depth",    "BASS DEPTH", ui::pink,   tr ("Profondeur des basses : harmoniques des graves + bosse de sub à 55 Hz.")),
       analog   (p.apvts, "analog",   "ANALOG",     ui::amber,  tr ("Feeling analogique (transfo, aigus adoucis, saturation, crosstalk) sans aucun bruit.")),
       in       (p.apvts, "in",       "IN",         ui::cyan,   tr ("Gain d'entrée. Tout le reste réagit à ce que tu envoies.")),
@@ -2648,7 +2648,7 @@ RavennEditor::RavennEditor (RavennProcessor& p)
       airHigh  (p.apvts, "airHigh",  "HIGH AIR",   ui::cyan,   tr ("Ajoute de l'air au-dessus de 11 kHz. Recule tout seul sur les sifflantes.")),
       voice    (p.apvts, "voice",    "VOICE",      ui::red,    tr ("VOICE : en positif, fait ressortir la voix (présence + les côtés s'écartent de sa zone pour la démasquer). En négatif, creuse la zone. Sur le centre uniquement.")),
       voiceFreq(p.apvts, "voiceFreq","VOICE FREQ", ui::pink,   tr ("Fréquence de la présence voix (2-3 kHz pour la plupart des voix).")),
-      depth3d  (p.apvts, "depth3d",  "3D DEPTH",   ui::violet, tr ("Profondeur : décorrèle les côtés dans les aigus et avance le centre. Reste compatible mono.")),
+      depth3d  (p.apvts, "depth3d",  "3D",         ui::violet, tr ("3D : agrandit seulement l'ambiance (réverbe, pads, doublages), surtout dans les aigus : la pièce grandit, les instruments restent à leur place. Le mono reste identique.")),
       space    (p.apvts, "space",    "SPACE",      ui::cyan,   tr ("Toute petite réverb pour la fluidité du son (le grave n'y passe pas).")),
       spaceSize(p.apvts, "spaceSize","SIZE",       ui::pink,   tr ("Taille et durée de la petite pièce.")),
       scDepth  (p.apvts, "scDepth",  "SIDECHAIN",  ui::red,    tr ("Uniquement si tu envoies une piste voix séparée dans l'entrée sidechain : la prod se creuse là où la voix chante.")),
@@ -2736,11 +2736,11 @@ RavennEditor::RavennEditor (RavennProcessor& p)
       safeGain (p.apvts, "safeGain", "SAFE GAIN", ui::green, tr ("SAFE GAIN : les modules de couleur (TALON, BASS DEPTH, AIR, saturation, rack…) gardent leur caractère mais ne font plus monter le niveau dans le clipper. Ça évite que tout sature dès qu'on monte un réglage. Seuls IN et CLIPPER décident de la densité.")),
       orb (p),
       homeTalon (p.apvts, "talon", "TALON", ui::violet, tr ("TALON : mordant en harmoniques paires.")),
-      homeWings (p.apvts, "wings", "WINGS", ui::violet, tr ("WINGS : ouvre les côtés en démasquant.")),
+      homeWings (p.apvts, "wings", "WIDTH", ui::violet, tr ("WIDTH : élargit la stéréo existante, le mono reste identique.")),
       homeGlue (p.apvts, "glueAmt", "GLUE", ui::violet, tr ("GLUE : colle le mix comme un compresseur de bus. 0 = rien, plus tu montes, plus ça se tient ensemble.")),
       homeKick (p.apvts, "kick", "KICK", ui::violet, tr ("KICK PRESENCE : pousse le corps et le clic du kick seulement quand il frappe ; la basse et la voix ne bougent pas.")),
       homeWave (p),
-      linkPill (p.apvts, "intensityLink", "link", ui::violet, tr ("LINK : INTENSITY devient une macro et bouge vraiment TALON, WINGS, BASS DEPTH, KICK, GLUE et 3D. Sans LINK, elle ajoute une couche bonus invisible par-dessus tes réglages.")),
+      linkPill (p.apvts, "intensityLink", "link", ui::violet, tr ("LINK : INTENSITY devient une macro et bouge vraiment TALON, WIDTH, BASS DEPTH, KICK, GLUE et 3D. Sans LINK, elle ajoute une couche bonus invisible par-dessus tes réglages.")),
       pmbView (p),
       limCharSeg (p.apvts, "limChar", ui::cyan, tr ("Caractère voulu pour AUTO LIMIT : clean (transparent), punchy (le kick passe), warm (chaud), clip (agressif), loud (dense).")),
       glueAmtK (p.apvts, "glueAmt", "GLUE", ui::red, tr ("Quantité de glue : colle le mix comme un compresseur de bus. Le volume est compensé automatiquement."))
@@ -3105,7 +3105,7 @@ RavennEditor::RavennEditor (RavennProcessor& p)
         { "DYNAMICS",              ui::violet, 0, {}, {} },
         { "EQ",                    ui::cyan,   1, {}, {} },
         { "VOICE",                 ui::red,    1, {}, {} },
-        { "3D DEPTH",              ui::violet, 7, {}, {} },
+        { "3D",                    ui::violet, 7, {}, {} },
         { "GLUE",                  ui::red,    8, {}, {} },
         { "GLUE METER",            ui::cyan,   8, {}, {} },
         { "CLIPPER METER",         ui::red,    0, {}, {} },
@@ -3147,7 +3147,10 @@ RavennEditor::RavennEditor (RavennProcessor& p)
     setSize (juce::roundToInt (baseW * juce::jlimit (0.75f, 1.5f, ui::appearance.scale)), juce::roundToInt (baseH * juce::jlimit (0.75f, 1.5f, ui::appearance.scale)));
 
     // 2.3b : interface allegee. Ces reglages restent (compatibilite des presets) mais quittent l ecran.
-    for (auto* c : std::initializer_list<juce::Component*> { &analog, &voiceFocus, &depth3dFreq, &depth3dHi, &depth3dQ, &spaceLow, &space, &spaceSize, &delta,
+    // 2.7 : la largeur se regle avec 2 commandes (WIDTH = "wings", 3D) : l ancien width, la bande wings et la plage 3D quittent l ecran
+    for (auto& pr : pageOf) if (pr.first == &mask) pr.second = 7;
+    for (auto* c : std::initializer_list<juce::Component*> { &width, &maskBand, &maskMeter, &d3View, &d3PresetBox,
+                                                             &analog, &voiceFocus, &depth3dFreq, &depth3dHi, &depth3dQ, &spaceLow, &space, &spaceSize, &delta,
                                                              &glueOn, &glueAuto, &glueThr, &glueMakeup, &glueRel, &glueHpf })
     {
         for (auto& pr : pageOf) if (pr.first == c) pr.second = -1;
@@ -3309,7 +3312,6 @@ void RavennEditor::setPage (int pg)
     if (page == 7)
     {
         const bool bands = proc.apvts.getRawParameterValue ("widthMode")->load() > 0.5f;
-        width.setVisible (! bands);
         for (auto* c : std::initializer_list<juce::Component*> { &imgLow, &imgMid, &imgHigh, &imgX1, &imgX2, &imgSlope }) c->setVisible (bands);
     }
     for (auto* b : sectionResets)
@@ -3910,13 +3912,12 @@ void RavennEditor::resized()
         a.removeFromBottom (px (8));
         auto top = a.removeFromTop (a.getHeight() * 56 / 100);
         auto bot = a;
+        // 2.7 : WINGS est devenu WIDTH (page STEREO) : talon et depth se partagent la place
+        juce::ignoreUnused (bot);
+        top = top.getUnion (bot);
         auto left = top.removeFromLeft (top.getWidth() / 2), right = top;
-        mouth.setBounds (left.reduced (px (4)));
-        maskBand.setColumns (2);
-        maskBand.setBounds (right.removeFromBottom (px (50)).reduced (px (4), 0));
-        right.removeFromBottom (px (20));
-        mask.setBounds (right.reduced (px (4), 0));
-        depth.setBounds (bot.withSizeKeepingCentre (bot.getWidth() / 2, bot.getHeight()).reduced (px (6)));
+        mouth.setBounds (left.withSizeKeepingCentre (left.getWidth(), juce::jmin (left.getHeight(), left.getWidth() + px (40))).reduced (px (4)));
+        depth.setBounds (right.withSizeKeepingCentre (right.getWidth(), juce::jmin (right.getHeight(), right.getWidth() + px (40))).reduced (px (4)));
     }
     {
         auto a = inner ("CLIPPER");
@@ -4000,16 +4001,15 @@ void RavennEditor::resized()
 
     // ================= PAGE 7 : STEREO
     area ("STEREO")   = R (12, Y, 480, H);
-    area ("3D DEPTH") = R (504, Y, 484, H);
+    area ("3D") = R (504, Y, 484, H);
     {
         auto a = inner ("STEREO");
         widthMode.setBounds (a.removeFromTop (px (28)).withSizeKeepingCentre (px (260), px (28)));
         a.removeFromTop (px (8));
         const int w = a.getWidth() / 3;
         const bool bands = proc.apvts.getRawParameterValue ("widthMode")->load() > 0.5f;
-        auto r1 = a.removeFromTop (bands ? a.getHeight() * 37 / 100 : a.getHeight() * 55 / 100), r2 = a.removeFromTop (a.getHeight() * 55 / 100), r3 = a;
-        if (! bands) { width.setBounds (r1.removeFromLeft (w).reduced (px (4))); }
-        else width.setBounds (r1.removeFromLeft (w).reduced (px (4)));
+        auto r1 = a.removeFromTop (bands ? a.getHeight() * 37 / 100 : a.getHeight() * 80 / 100), r2 = a.removeFromTop (a.getHeight() * 55 / 100), r3 = a;
+        mask.setBounds (r1.removeFromLeft (w).reduced (px (4)));   // 2.7 : WIDTH (stereo space)
         monoFreq.setBounds (r1.removeFromLeft (w).reduced (px (4)));
         monoBass.setBounds (r1.withSizeKeepingCentre (w - px (16), px (32)));
         imgLow.setBounds (r2.removeFromLeft (w).reduced (px (4)));
@@ -4020,13 +4020,9 @@ void RavennEditor::resized()
         imgSlope.setBounds (r3.withSizeKeepingCentre (w - px (40), juce::jmin (r3.getHeight() - px (8), px (78))));
     }
     {
-        auto a = inner ("3D DEPTH");
-        d3PresetBox.setBounds (a.removeFromTop (px (28)));
-        a.removeFromTop (px (6));
-        d3View.setBounds (a.removeFromTop (px (84)));
-        a.removeFromTop (px (6));
-        // 2.4b : un seul reglage de profondeur et d espace (stereo spectrale, sans phase)
-        depth3d.setBounds (a.withSizeKeepingCentre (juce::jmin (a.getWidth(), px (170)), a.getHeight()).reduced (px (2)));
+        auto a = inner ("3D");
+        // 2.7 : un seul reglage : l ambiance grandit (stereo space)
+        depth3d.setBounds (a.withSizeKeepingCentre (juce::jmin (a.getWidth(), px (220)), juce::jmin (a.getHeight(), px (260))).reduced (px (2)));
     }
 
     // ================= PAGE 8 : GLUE
@@ -4277,16 +4273,16 @@ void RavennEditor::rebuildVoiceBox()
 void RavennEditor::resetSection (const juce::String& title)
 {
     static const std::vector<std::pair<const char*, std::vector<const char*>>> sections = {
-        { "COLOR",     { "talon", "wings", "wingsBand", "depth", "analog", "body" } },
+        { "COLOR",     { "talon", "depth", "analog", "body" } },
         { "CLIPPER",   { "in", "clip", "clipKnee", "clipMS", "clipMSAmt", "postClip", "clipShape", "clipBand", "link" } },
         { "CLIPPER METER", { "clipXLo", "clipXHi", "clipSlope" } },
         { "DYNAMICS",  { "punch", "punchMode", "kick", "ott", "ottTime", "ottLow", "ottMid", "ottHigh", "ottXLo", "ottXHi" } },
         { "EQ",        { "tilt", "lowShelf", "lowCut", "highCut", "eqPos" } },
         { "VOICE",     { "voice", "voiceFreq", "voiceQ", "voiceFocus" } },
-        { "3D DEPTH",  { "depth3d", "depth3dFreq", "depth3dHi", "depth3dQ" } },
+        { "3D",        { "depth3d", "depth3dFreq", "depth3dHi", "depth3dQ" } },
         { "GLUE",      { "glueOn", "glueThr", "glueRatio", "glueAtt", "glueRel", "glueMakeup", "glueMix", "glueHpf", "glueAuto" } },
         { "FRESH AIR", { "airMid", "airHigh", "air" } },
-        { "STEREO",    { "width", "widthMode", "monoBass", "monoFreq", "imgLow", "imgMid", "imgHigh", "imgX1", "imgX2", "imgSlope" } },
+        { "STEREO",    { "wings", "width", "widthMode", "monoBass", "monoFreq", "imgLow", "imgMid", "imgHigh", "imgX1", "imgX2", "imgSlope" } },
         { "SPACE",     { "space", "spaceSize", "spaceLow" } },
         { "FATTEN",    { "fatten", "fatColor" } },
         { "SPECTRAL BALANCE", { "stabilize", "specRes", "specSpeed", "specTarget", "specCut" } },

@@ -3,6 +3,7 @@
 // et capture de l'interface en PNG.
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/StereoSpace.h"
 #include <cstdio>
 #include <array>
 
@@ -78,6 +79,98 @@ int main()
     int failures = 0;
     auto check = [&] (bool ok) { if (! ok) ++failures; return ok ? "OK" : "ECHEC"; };
 
+    // --- 2.7 : fichiers d ecoute A/B du nouveau moteur STEREO SPACE (RAVENN_STEREO_AB=1)
+    if (juce::SystemStats::getEnvironmentVariable ("RAVENN_STEREO_AB", {}).isNotEmpty())
+    {
+        auto dir = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("ravenn-tests");
+        auto outDir = dir.getChildFile ("ecoute-stereo-2.7"); outDir.createDirectory();
+        auto load = [&] (const char* name, juce::AudioBuffer<float>& b, double& fs)
+        {
+            juce::WavAudioFormat wav;
+            if (auto in = std::unique_ptr<juce::InputStream> (dir.getChildFile (name).createInputStream()))
+                if (auto rd = std::unique_ptr<juce::AudioFormatReader> (wav.createReaderFor (in.release(), true)))
+                { fs = rd->sampleRate; b.setSize (2, (int) rd->lengthInSamples); rd->read (&b, 0, b.getNumSamples(), 0, true, true); }
+        };
+        auto save = [&] (const juce::String& name, const juce::AudioBuffer<float>& b, double fs)
+        {
+            auto f = outDir.getChildFile (name + ".wav"); f.deleteFile();
+            juce::WavAudioFormat fmt;
+            if (auto os = std::unique_ptr<juce::OutputStream> (f.createOutputStream()))
+                if (auto w = std::unique_ptr<juce::AudioFormatWriter> (fmt.createWriterFor (os.get(), fs, 2, 24, {}, 0)))
+                { os.release(); w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples()); }
+        };
+        // S/M (dB) par bande et correlation L/R
+        auto stats = [] (const juce::AudioBuffer<float>& b, double fs)
+        {
+            using C = juce::dsp::IIR::Coefficients<float>;
+            const double ed[5] = { 0, 150, 2000, 8000, 0 };
+            juce::String s;
+            for (int k = 0; k < 4; ++k)
+            {
+                juce::dsp::IIR::Filter<float> mh, ml, sh, sl;
+                const bool hp = ed[k] > 0, lp = ed[k + 1] > 0;
+                if (hp) { mh.coefficients = C::makeHighPass (fs, (float) ed[k]); sh.coefficients = C::makeHighPass (fs, (float) ed[k]); }
+                if (lp) { ml.coefficients = C::makeLowPass (fs, (float) ed[k + 1]); sl.coefficients = C::makeLowPass (fs, (float) ed[k + 1]); }
+                double em = 0, es = 0;
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                {
+                    float m = 0.5f * (b.getSample (0, i) + b.getSample (1, i)), x = 0.5f * (b.getSample (0, i) - b.getSample (1, i));
+                    if (hp) { m = mh.processSample (m); x = sh.processSample (x); }
+                    if (lp) { m = ml.processSample (m); x = sl.processSample (x); }
+                    em += (double) m * m; es += (double) x * x;
+                }
+                s << juce::String (10.0 * std::log10 ((es + 1e-20) / (em + 1e-20)), 1) << "  ";
+            }
+            double ll = 0, rr = 0, lr = 0;
+            for (int i = 0; i < b.getNumSamples(); ++i) { const double l = b.getSample (0, i), r = b.getSample (1, i); ll += l * l; rr += r * r; lr += l * r; }
+            s << "| corr " << juce::String (lr / std::sqrt (ll * rr + 1e-20), 2);
+            return s;
+        };
+        auto render = [] (const juce::AudioBuffer<float>& src, double fs, double w, double d)
+        {
+            gdsp::StereoSpace sp; sp.prepare (fs); sp.setAmounts (w, d); sp.reset();
+            const int L = gdsp::StereoSpace::latency(), n = src.getNumSamples();
+            juce::AudioBuffer<float> out (2, n);
+            for (int i = 0; i < n + L; ++i)
+            {
+                double M = 0, S = 0;
+                if (i < n) { M = 0.5 * (src.getSample (0, i) + src.getSample (1, i)); S = 0.5 * (src.getSample (0, i) - src.getSample (1, i)); }
+                sp.process (M, S);
+                if (i >= L) { out.setSample (0, i - L, (float) (M + S)); out.setSample (1, i - L, (float) (M - S)); }
+            }
+            return out;
+        };
+        for (auto* file : { "ravenn-test-beat.wav", "ravenn-test-beat-mono.wav" })
+        {
+            juce::AudioBuffer<float> src; double fs = 48000;
+            load (file, src, fs);
+            if (src.getNumSamples() == 0) { std::printf ("absent : %s\n", file); continue; }
+            const juce::String base = juce::String (file).upToLastOccurrenceOf (".", false, false);
+            std::printf ("%s  (S/M dB : <150 | 150-2k | 2k-8k | >8k)\n", file);
+            std::printf ("  %-16s %s\n", "original", stats (src, fs).toRawUTF8());
+            // controle : moteur a zero = entree exacte (alignement + reconstruction)
+            {
+                auto z = render (src, fs, 0, 0); double e = 0, r = 0;
+                for (int c = 0; c < 2; ++c) for (int i = 0; i < src.getNumSamples(); ++i) { const double dd = z.getSample (c, i) - src.getSample (c, i); e += dd * dd; r += (double) src.getSample (c, i) * src.getSample (c, i); }
+                std::printf ("  %-16s erreur %.1f dB\n", "neutre (0/0)", 10.0 * std::log10 (e / (r + 1e-20) + 1e-20));
+            }
+            save (base + " - 0 original", src, fs);
+            const struct { const char* n; double w, d; } cases[] = { { "width 50", 0.5, 0 }, { "width 100", 1, 0 }, { "3d 50", 0, 0.5 }, { "3d 100", 0, 1 }, { "width 60 + 3d 60", 0.6, 0.6 } };
+            int idx = 1;
+            for (auto& c : cases)
+            {
+                auto o = render (src, fs, c.w, c.d);
+                // mono : la somme doit etre identique a l original
+                double e = 0, r = 0;
+                for (int i = 0; i < src.getNumSamples(); ++i) { const double a = o.getSample (0, i) + o.getSample (1, i), b = src.getSample (0, i) + src.getSample (1, i); e += (a - b) * (a - b); r += b * b; }
+                std::printf ("  %-16s %s | mono %.0f dB\n", c.n, stats (o, fs).toRawUTF8(), 10.0 * std::log10 (e / (r + 1e-20) + 1e-20));
+                save (base + " - " + juce::String (idx++) + " " + c.n, o, fs);
+            }
+        }
+        std::printf ("fichiers : %s\n", outDir.getFullPathName().toRawUTF8());
+        return 0;
+    }
+
     // --- 2.6 : AUDIT DE LARGEUR : rapport Side / Mid par bande, entree vs sortie, reglages par defaut
     //     (RAVENN_WIDTH_AUDIT=1 : seulement cet audit, avec le detail etage par etage)
     {
@@ -149,6 +242,11 @@ int main()
         line ("defaut", def);
         double worst = 0; for (int k = 1; k < 4; ++k) worst = std::min (worst, def[(size_t) k] - ref[(size_t) k]);
         std::printf ("%-22s perte max %.1f dB  %s\n", "Largeur conservee", worst, check (worst > -0.5));
+        {   // 2.7 : WIDTH 60 elargit vraiment la stereo existante (medium-aigu)
+            const auto w = process ({ { "wings", 60 } });
+            const double up = w[2] - ref[2];
+            std::printf ("%-22s 2-8 kHz %+.1f dB  %s\n", "Width 60 (musique)", up, check (up > 2.0));
+        }
         if (auditOnly)
         {
             line ("bypass", process ({ { "bypass", 1 } }));
@@ -359,7 +457,7 @@ int main()
         wav.deleteFile();
     }
 
-    // --- 3D : sur un signal MONO, la 3D doit ouvrir la stereo (correlation en baisse)
+    // --- 3D : sur un signal MONO, la 3D (2.7) ne doit rien inventer : le mono reste mono
     //     sans changer le mono (L+R) au-dela de la petite presence du centre
     {
         auto runMono = [] (float d3, double& corr, double& monoE)
@@ -389,7 +487,7 @@ int main()
         runMono (0, c0, m0); runMono (100, c1, m1);
         const double monoDiff = 10.0 * std::log10 (m1 / m0);
         std::printf ("%-22s correlation %.3f -> %.3f, mono %+.2f dB  %s\n", "3D mono (> 1 kHz)", c0, c1, monoDiff,
-                     check (c0 > 0.999 && c1 < 0.9 && std::abs (monoDiff) < 1.0));
+                     check (c0 > 0.999 && c1 > 0.999 && std::abs (monoDiff) < 1.0));   // 2.7 : la 3D elargit la stereo existante, un mono reste mono
     }
 
     // --- Voice Focus : la zone de la voix monte au centre, les cotes s'ecartent
@@ -805,7 +903,7 @@ int main()
         }
         const double sm = 10.0 * std::log10 ((ss + 1e-20) / (mm + 1e-20));
         // 2.3 : WINGS ouvre aussi une source mono, avec moderation (moins que WIDTH)
-        std::printf ("%-22s S/M %.1f dB  %s\n", "Wings sur mono", sm, check (sm > -30.0 && sm < -12.0));
+        std::printf ("%-22s S/M %.1f dB  %s\n", "Wings sur mono", sm, check (sm < -100.0));   // 2.7 : WIDTH n invente pas de stereo sur un mono
     }
 
     // --- 1.8 : KICK PRESENCE agit (et rien a zero)
@@ -878,8 +976,12 @@ int main()
         for (size_t i = 48000; i + 1 < ra.out.size(); i += 2) { ma.push_back (ra.out[i] + ra.out[i + 1]); mb.push_back (rb.out[i] + rb.out[i + 1]); }
         const double ca = corr (ra.out), cb = corr (rb.out);
         const float monoDiff = diffDb (ma, mb);
+        double sa = 0, sb = 0;   // 2.7 : energie du Side (la correlation globale est dominee par le grave mono)
+        for (size_t i = 48000; i + 1 < ra.out.size(); i += 2) { const double x = ra.out[i] - ra.out[i + 1], y = rb.out[i] - rb.out[i + 1]; sa += x * x; sb += y * y; }
+        const double sideUp = 10.0 * std::log10 ((sb + 1e-20) / (sa + 1e-20));
+        std::printf ("%-22s side %+.1f dB\n", "Width 200 % (side)", sideUp);
         std::printf ("Width 200 %%           correlation %.2f -> %.2f, somme mono %.1f dB  %s\n", ca, cb, monoDiff,
-                     check (cb < ca - 0.1 && monoDiff < -40.f));
+                     check (sideUp > -0.1 && cb <= ca + 0.001 && monoDiff < -40.f));   // 2.7 : signal deja au maximum de largeur dans les aigus (garde de correlation) ; l elargissement est verifie sur la vraie musique (audit)
     }
 
     // --- 2.0.1 : WIDTH 200 % sur une source MONO : vraie stereo (et somme mono intacte)
@@ -896,7 +998,7 @@ int main()
             if (k > 60) for (int i = 0; i < 512; ++i) { const double l = buf.getSample (0, i), r = buf.getSample (1, i); ss += (l - r) * (l - r); mm += (l + r) * (l + r); }
         }
         const double sm = 10.0 * std::log10 ((ss + 1e-20) / (mm + 1e-20));
-        std::printf ("%-22s S/M %.1f dB  %s\n", "Width 200 % sur mono", sm, check (sm > -19.5));   // 2.4b : motif plus doux (moins de largeur brute, plus de phase percue)
+        std::printf ("%-22s S/M %.1f dB  %s\n", "Width 200 % sur mono", sm, check (sm < -100.0));   // 2.7 : un mono reste mono   // 2.4b : motif plus doux (moins de largeur brute, plus de phase percue)
     }
 
     // --- 2.1 : LIQUID ondule sans changer le niveau, et ne casse pas la mono

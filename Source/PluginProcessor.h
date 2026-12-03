@@ -6,6 +6,7 @@
 #include "Modules19.h"
 #include "PresetManager.h"
 #include "Spread.h"
+#include "StereoSpace.h"
 #include "WidthTools.h"
 
 class RavennProcessor : public juce::AudioProcessor, private juce::Timer
@@ -271,7 +272,8 @@ private:
     double intenEff = 0.0;                                   // couche bonus effective (0 en mode link)
     gdsp::WidthKeeper widthKeeper;                           // 2.6 : rend au Side ce que les etages "centre" lui prennent
     gdsp::SideLift wingsLift, d3Lift;                        // 2.6 : WINGS / 3D par EQ du Side (naturel)
-    gdsp::Spread spread;
+    gdsp::Spread spread;                                      // (2.7 : plus utilise dans la chaine)
+    gdsp::StereoSpace stereoSpace;                           // 2.7 : WIDTH + 3D (elargit la stereo existante)
     double spM2 = 1e-12, spS2 = 1e-12;                       // 2.6 : la source est-elle deja stereo ?                                     // 2.3b : stereo spectrale (sans phase)
     double spreadSm = 0.0, wingsSpreadAcc = 0.0, wingsSpread = 0.0; int wingsSpreadN = 0;
     bool currentNoLat = false;
