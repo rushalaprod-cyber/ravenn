@@ -1397,7 +1397,7 @@ struct GlueComp
         lastGr = gDb;
         // AUTO GAIN : rend ~85 % de la reduction moyenne (le volume percu reste le meme, sans remonter les pics)
         avgGr += avgC * (gDb - avgGr);
-        autoMk = autoGain ? -0.85 * avgGr : 0.0;
+        autoMk = autoGain ? -1.0 * avgGr : 0.0;   // 2.4b : compensation complete (la glue ne fait plus baisser le volume)
         const double g = std::exp ((gDb + makeupDb + autoMk) * 0.11512925464970229);
         const double k = 1.0 + mix * (g - 1.0);
         for (int c = 0; c < nch; ++c) x[c] *= k;

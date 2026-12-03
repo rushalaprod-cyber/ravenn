@@ -38,10 +38,14 @@ struct Spread
         for (int k = 1; k <= N / 2; ++k)
         {
             const double f = (double) k * fs / (double) N;
-            if (f < 160.0) continue;
-            const double ramp = juce::jlimit (0.0, 1.0, std::log2 (f / 160.0));
+            // 2.4b (recherche) : bandes plus larges (~0,9 cycle par octave) et ecart limite (+/-50 % par canal) :
+            // des ondulations trop serrees et trop profondes sonnent "creux / phase" meme sans phase.
+            // Grave mono sous ~200 Hz, un peu plus d ouverture dans les aigus.
+            if (f < 200.0) continue;
+            const double ramp = juce::jlimit (0.0, 1.0, std::log2 (f / 200.0));
             const double top = f > 12000.0 ? juce::jlimit (0.0, 1.0, 1.0 - std::log2 (f / 12000.0)) : 1.0;
-            gain[(size_t) k] = (float) (std::sin (juce::MathConstants<double>::twoPi * 1.6 * std::log2 (f / 160.0)) * ramp * (0.35 + 0.65 * top));
+            const double tilt = 0.75 + 0.25 * juce::jlimit (0.0, 1.0, std::log2 (f / 1000.0) / 3.0);
+            gain[(size_t) k] = (float) (0.5 * std::sin (juce::MathConstants<double>::twoPi * 0.9 * std::log2 (f / 200.0)) * ramp * (0.35 + 0.65 * top) * tilt);
         }
         // normalisation mesuree (independante de la convention de l'IFFT) : gain 1 partout -> sortie = entree
         {

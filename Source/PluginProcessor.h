@@ -52,7 +52,9 @@ public:
     std::atomic<float> inPeakAcc { 0.f };
     std::atomic<float> outPeakAcc { 0.f };
     std::atomic<float> orbPeakAcc { 0.f };    // lu (et remis a 0) par l'orbe de l'accueil
+    std::atomic<float> cpuLoad { 0.f };       // 2.4b : 0..1 (part du temps du bloc)
     std::array<std::atomic<float>, 8> pmbGrAcc {};   // 2.3 : reduction par bande libre (dB, <= 0)
+    std::array<std::atomic<float>, 8> pmbLevel {};    // 2.4b : niveau detecte par bande (dB), pour placer le seuil
     std::atomic<float> truePeakDb { -100.f };
     std::atomic<float> autoGainDb { 0.f };
     std::atomic<float> effectiveClipDb { 0.f };
@@ -198,7 +200,7 @@ private:
                            *specCut {}, *mbAuto {}, *dsAuto {},
                            *clipXLo {}, *clipXHi {}, *dsFreqHi {}, *voiceQ {}, *depth3dHi {}, *depth3dQ {},
                            *glueOn {}, *glueThr {}, *glueRatio {}, *glueAtt {}, *glueRel {}, *glueMakeup {}, *glueMix {}, *glueHpf {},
-                           *glueAuto {}, *kick {}, *clipMSAmt {}, *postClip {}, *safeGain {}, *liquidOn {}, *liquid {}, *charType2 {}, *charAmt2 {}, *charType3 {}, *charAmt3 {}, *widthMode {}, *punchMode {}, *dsOn {}, *imgX1 {}, *imgX2 {}, *mbSlope {}, *satSlope {}, *clipSlope {}, *imgSlope {}, *intensity {}, *glueAmt {};
+                           *glueAuto {}, *kick {}, *clipMSAmt {}, *postClip {}, *safeGain {}, *liquidOn {}, *liquid {}, *charType2 {}, *charAmt2 {}, *charType3 {}, *charAmt3 {}, *widthMode {}, *punchMode {}, *dsOn {}, *imgX1 {}, *imgX2 {}, *mbSlope {}, *satSlope {}, *clipSlope {}, *imgSlope {}, *intensity {}, *glueAmt {}, *intensityLink {};
     } p;
     gdsp::MaskOpen maskOpen;
     gdsp::KickPresence kickFx;
@@ -264,6 +266,7 @@ private:
     gdsp::MultibandComp mbComp;
     pmb::Engine pmbEngine;                                   // 2.3 : bandes libres
     double intenSm = 0.0;                                    // INTENSITY lissee (0..1)
+    double intenEff = 0.0;                                   // couche bonus effective (0 en mode link)
     gdsp::Spread spread;                                     // 2.3b : stereo spectrale (sans phase)
     double spreadSm = 0.0, wingsSpreadAcc = 0.0, wingsSpread = 0.0; int wingsSpreadN = 0;
     bool currentNoLat = false;

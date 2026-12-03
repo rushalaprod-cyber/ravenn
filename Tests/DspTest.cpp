@@ -798,7 +798,7 @@ int main()
             if (k > 60) for (int i = 0; i < 512; ++i) { const double l = buf.getSample (0, i), r = buf.getSample (1, i); ss += (l - r) * (l - r); mm += (l + r) * (l + r); }
         }
         const double sm = 10.0 * std::log10 ((ss + 1e-20) / (mm + 1e-20));
-        std::printf ("%-22s S/M %.1f dB  %s\n", "Width 200 % sur mono", sm, check (sm > -16.0));
+        std::printf ("%-22s S/M %.1f dB  %s\n", "Width 200 % sur mono", sm, check (sm > -19.5));   // 2.4b : motif plus doux (moins de largeur brute, plus de phase percue)
     }
 
     // --- 2.1 : LIQUID ondule sans changer le niveau, et ne casse pas la mono
@@ -931,7 +931,7 @@ int main()
     {
         RavennProcessor p;
         setP (p, "clip", 4); setP (p, "talon", 45); setP (p, "wings", 30); setP (p, "monoBass", 1); setP (p, "limGain", 3);
-        setP (p, "depth", 20); setP (p, "analog", 25); setP (p, "width", 120); setP (p, "tilt", 1.5f);
+        setP (p, "depth", 20); setP (p, "analog", 25); setP (p, "width", 120); setP (p, "tilt", 1.5f); setP (p, "glueAmt", 60);
         run (p, 48000.0, 512, 0.8f, 6.0);
         std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
         setP (p, "intensity", 80);

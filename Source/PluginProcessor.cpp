@@ -256,6 +256,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
     pct ("intensity", "Intensity", 100.f, 0.f);    // 2.3b : couche bonus, 0 = neutre
     pct ("glueAmt", "Glue Amount", 100.f, 0.f);    // 2.3b : glue de l accueil (0 = rien)
     choice ("limChar", "Limiter Character", { "clean", "punchy", "warm", "clip", "loud" }, 0);   // 2.3b : auto limit
+    toggle ("intensityLink", "Intensity Link", false);   // 2.4b : INTENSITY bouge les reglages (macro)
     // 2.0 : rack analogique, 2 slots de plus en serie apres CHARACTER
     for (int s = 2; s <= 3; ++s)
     {
@@ -426,7 +427,7 @@ RavennProcessor::RavennProcessor()
     p.glueOn = get ("glueOn"); p.glueThr = get ("glueThr"); p.glueRatio = get ("glueRatio"); p.glueAtt = get ("glueAtt");
     p.glueRel = get ("glueRel"); p.glueMakeup = get ("glueMakeup"); p.glueMix = get ("glueMix"); p.glueHpf = get ("glueHpf");
     p.kick = get ("kick"); p.liquidOn = get ("liquidOn"); p.liquid = get ("liquid"); p.safeGain = get ("safeGain"); p.charType2 = get ("charType2"); p.charAmt2 = get ("charAmt2"); p.charType3 = get ("charType3"); p.charAmt3 = get ("charAmt3"); p.clipMSAmt = get ("clipMSAmt"); p.postClip = get ("postClip"); p.widthMode = get ("widthMode"); p.punchMode = get ("punchMode"); p.glueAuto = get ("glueAuto"); p.dsOn = get ("dsOn"); p.imgX1 = get ("imgX1"); p.imgX2 = get ("imgX2");
-    p.intensity = get ("intensity"); p.glueAmt = get ("glueAmt");
+    p.intensity = get ("intensity"); p.glueAmt = get ("glueAmt"); p.intensityLink = get ("intensityLink");
     for (int b = 0; b < pmb::maxBands; ++b)
     {
         const juce::String n (b + 1);
@@ -686,6 +687,18 @@ double RavennProcessor::applyDepth (double m, double amount) noexcept
 void RavennProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
+    // 2.4b : charge CPU = temps de calcul du bloc / duree du bloc (lissee), lue par l interface
+    struct CpuScope
+    {
+        std::atomic<float>& load; juce::int64 t0; int n; double fs;
+        ~CpuScope()
+        {
+            if (n <= 0 || fs <= 0.0) return;
+            const double used = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
+            const float l = (float) (used / ((double) n / fs));
+            load.store (load.load() + 0.05f * (l - load.load()));
+        }
+    } cpuScope { cpuLoad, juce::Time::getHighResolutionTicks(), buffer.getNumSamples(), getSampleRate() };
 
     const int mainIn = getMainBusNumInputChannels(), mainOut = getMainBusNumOutputChannels();
     for (int c = mainIn; c < mainOut; ++c)
@@ -761,7 +774,8 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
     auto inten = [] (double v) { return juce::jlimit (0.0, 1.0, v); };
     // 2.3 : au-dessus de 50, une couche "4D" propre a INTENSITY (meme si les reglages sont a 0) :
     // impact (kick), grave riche (bass depth), profondeur (3D), mordant (talon)
-    const double i4 = intenSm;
+    const double i4 = p.intensityLink->load() > 0.5f ? 0.0 : intenSm;   // en mode link, INTENSITY bouge les reglages : pas de couche en double
+    intenEff = i4;
     const double mouth = juce::jmin (1.0, inten (p.mouth->load() * 0.01) + 0.18 * i4), mask = inten (p.mask->load() * 0.01);
     // 1.9 : ANALOG est devenu un modele de CHARACTER (l'ancien potard reste compatible)
     const bool charIsAnalog = (int) p.charType->load() == 7;
@@ -1023,15 +1037,15 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
                 const double ex = 0.5 * (juce::jmax (0.0, imgW[1] - 1.0) + juce::jmax (0.0, imgW[2] - 1.0));
                 spreadTarget += 0.62 * ex;
             }
-            else { widthPro.process (M, S, wd); spreadTarget += 1.25 * juce::jmax (0.0, wd - 1.0); }
+            else { widthPro.process (M, S, wd); spreadTarget += 1.8 * juce::jmax (0.0, wd - 1.0); }
             const double hp = sideHP.process (S);
             if (monoBass) S = hp;
             if (voiceOn) M = voicePeak.process (M);
             if (fo > 0.0) voiceFocus.process (M, S, fo, vFreq);
-            spreadTarget += 0.75 * dd + wingsSpread;   // 3D DEPTH et WINGS : meme stereo spectrale
+            spreadTarget += 1.4 * dd + 0.8 * spaceAmt + 1.5 * wingsSpread;   // 3D DEPTH (+ ancien SPACE) et WINGS : meme stereo spectrale
             if (! currentNoLat)
             {
-                spreadSm += spreadA * (juce::jlimit (0.0, 1.3, spreadTarget) - spreadSm);
+                spreadSm += spreadA * (juce::jlimit (0.0, 1.6, spreadTarget) - spreadSm);   // 2.4b : 1.6 x 0.5 = +/-80 % max par canal
                 spread.process (M, S, spreadSm);
             }
             ch[0][i] = (float) (M + S);
@@ -1055,7 +1069,7 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
         punchFx.process (x, nch, rPunch.next());
         if (kickAmt > 0.0) kickFx.process (x, nch, kickAmt);
         const double sp = rSpace.next();
-        if (sp > 0.0)
+        if (false && sp > 0.0)   // 2.4b : SPACE (reverb courte = phase) fusionne dans la 3D (stereo spectrale)
         {
             double tl = 0, tr = 0;
             space.process (x[0], nch > 1 ? x[1] : x[0], tl, tr);
@@ -1174,6 +1188,7 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
         {
             const float g = (float) pmbEngine.bands[(size_t) b].grMin, cur = pmbGrAcc[(size_t) b].load();
             if (std::abs (g) > std::abs (cur)) pmbGrAcc[(size_t) b].store (g);   // extreme signe (baisse ou montee)
+            pmbLevel[(size_t) b].store ((float) pmbEngine.bands[(size_t) b].env);
         }
     }
     if (false)   // 2.3 : EQ dynamique remplace par les bandes libres (converties au chargement)
@@ -1199,14 +1214,16 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
     // 2.3b : le GLUE de l accueil (quantite 0..100 %) et la couche INTENSITY l activent aussi
     const bool glueOnP = p.glueOn->load() > 0.5f;
     const double glueAmt = p.glueAmt->load() * 0.01;
-    if (glueOnP || glueAmt > 0.001 || intenSm > 0.02)
+    if (glueOnP || glueAmt > 0.001 || intenEff > 0.02)
     {
         static constexpr double ratios[4] = { 1.5, 2.0, 4.0, 10.0 };
         const int rel = juce::jlimit (0, 4, (int) p.glueRel->load());
         glue.configure (juce::jlimit (0, 3, (int) p.glueHpf->load()), juce::jlimit (0, 5, (int) p.glueAtt->load()), rel);
-        const double thr = (glueOnP ? (double) p.glueThr->load() : 0.0) - 30.0 * glueAmt - 10.0 * intenSm;
-        const double ratio = glueOnP ? ratios[juce::jlimit (0, 3, (int) p.glueRatio->load())] : 2.0;
-        const double mk = glueOnP ? (double) p.glueMakeup->load() : 0.0, gm = glueOnP ? p.glueMix->load() * 0.01 : 1.0;
+        // 2.4b : glue simplifiee : seuil = quantite (jusqu a -20 dB) ; ratio, attaque et mix restent reglables ;
+        // volume entierement compense (auto gain), makeup et filtre automatiques
+        const double thr = (glueOnP ? (double) p.glueThr->load() : 0.0) - 20.0 * glueAmt - 8.0 * intenEff;
+        const double ratio = ratios[juce::jlimit (0, 3, (int) p.glueRatio->load())];
+        const double mk = glueOnP ? (double) p.glueMakeup->load() : 0.0, gm = p.glueMix->load() * 0.01;
         const bool glueAutoOn = glueOnP ? p.glueAuto->load() > 0.5f : true;
         double grm = 0;
         for (int i = 0; i < n; ++i)
@@ -1943,7 +1960,7 @@ void RavennProcessor::applyAutoMaster()
         }
         lowShelf = air = tilt = 0.f;
         width = (float) juce::jlimit (70.0, 140.0, 100.0 * std::sqrt (std::max (r.sideRatio, 1e-6f) / std::max (inSideRatio, 1e-6)));
-        notes.add (juce::String::fromUTF8 ("EQ calé sur ") + r.name);
+        notes.add (juce::String::fromUTF8 ("EQ matched to ") + r.name);
     }
 
     // equilibre spectral, resonances, sub, air
@@ -1981,13 +1998,13 @@ void RavennProcessor::applyAutoMaster()
         mbOn = true;
         mbThr[0] = (float) juce::jlimit (-40.0, -6.0, 20.0 * std::log10 (std::max (lowRms, 1e-6)) + 6.0);
         mbRatio[0] = 2.5f;
-        notes.add ("multibande (grave)");
+        notes.add ("multiband (low end)");
     }
     if (useRef && (r.peakDb - r.lufs) < plr - 3.0)
     {
         mbOn = true;
         for (int b = 0; b < 4; ++b) { mbThr[b] = std::min (mbThr[b], -24.f); mbRatio[b] = std::max (mbRatio[b], 2.f); }
-        notes.add (juce::String::fromUTF8 ("dynamique calée sur la réf"));
+        notes.add (juce::String::fromUTF8 ("dynamics matched to ref"));
     }
     const float punch = plr < 8.0 ? 25.f : (plr < 11.0 ? 12.f : 0.f);
 
@@ -2075,7 +2092,7 @@ void RavennProcessor::applyAutoMaster()
     for (auto& [id, val] : v) setTreeValue (id, val, &undo);
     undo.beginNewTransaction();
 
-    amReport = juce::String::fromUTF8 ("Entrée ") + juce::String (amInLufs, 1) + " LUFS"
+    amReport = juce::String::fromUTF8 ("input ") + juce::String (amInLufs, 1) + " LUFS"
              + juce::String::fromUTF8 (" · PLR ") + juce::String (plr, 1) + " dB"
              + (notes.isEmpty() ? juce::String() : juce::String::fromUTF8 (" · ") + notes.joinIntoString (juce::String::fromUTF8 (" · ")));
 }
@@ -2139,10 +2156,10 @@ void RavennProcessor::refineAutoMaster()
     else
     {
         amProgress.store (1.f);
-        amReport = juce::String::fromUTF8 ("Cible ") + juce::String ((int) std::lround (amTargetLufs)) + " LUFS"
-                 + juce::String::fromUTF8 (" · obtenu ≈ ") + juce::String (maxed ? predicted : predicted + step * 0.85, 1)
-                 + (maxed ? juce::String::fromUTF8 (" (maximum physique atteint)") : juce::String())
-                 + (worst > 0.0 ? juce::String::fromUTF8 (" · écart avec la réf ") + juce::String (worst, 1) + " dB max" : juce::String())
+        amReport = juce::String::fromUTF8 ("target ") + juce::String ((int) std::lround (amTargetLufs)) + " LUFS"
+                 + juce::String::fromUTF8 (" · reached ≈ ") + juce::String (maxed ? predicted : predicted + step * 0.85, 1)
+                 + (maxed ? juce::String::fromUTF8 (" (physical max reached)") : juce::String())
+                 + (worst > 0.0 ? juce::String::fromUTF8 (" · deviation from ref ") + juce::String (worst, 1) + " dB max" : juce::String())
                  + juce::String::fromUTF8 ("\n") + amReport;
         changesAfter = apvts.copyState();
         if (matchMode) buildMatchSlots();
@@ -2330,10 +2347,10 @@ void RavennProcessor::applyAutoStem()
     undo.beginNewTransaction();
     changesAfter = apvts.copyState();
 
-    static const char* styles[] = { "rap / trap", "pop", "electro", "rock", "afro", "autre" };
-    static const char* inten[] = { "leger", "normal", "fort" };
+    static const char* styles[] = { "rap / trap", "pop", "electro", "rock", "afro", "other" };
+    static const char* inten[] = { "light", "normal", "strong" };
     amReport = juce::String::fromUTF8 ("Stem ") + what + " · " + styles[stemStyle] + " · " + inten[stemIntensity]
-             + juce::String::fromUTF8 (" · entrée ") + juce::String (amInLufs, 1) + " LUFS (volume conservé)";
+             + juce::String::fromUTF8 (" · input ") + juce::String (amInLufs, 1) + " LUFS (level kept)";
 }
 
 //==============================================================================

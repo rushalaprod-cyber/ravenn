@@ -188,8 +188,8 @@ void ProMbView::timerCallback()
         const int bin2 = juce::jlimit (bin, N / 2 - 1, (int) (f * 1.03f / fs * N));
         float m = 0.f;
         for (int k = bin; k <= bin2; ++k) m = juce::jmax (m, fftBuf[(size_t) k]);
-        // pente +4.5 dB/oct : lecture facon analyseur de mastering
-        const float db = juce::Decibels::gainToDecibels (m / (float) N * 4.f, -120.f) + 4.5f * std::log2 (f / 1000.f);
+        // 2.4b : sans pente, pour que le spectre et le seuil parlent la meme langue (dBFS)
+        const float db = juce::Decibels::gainToDecibels (m / (float) N * 4.f, -120.f);
         specDb[(size_t) i] += 0.3f * (db - specDb[(size_t) i]);
     }
     repaint (graph.toNearestInt().expanded (4));
@@ -256,14 +256,23 @@ void ProMbView::paint (juce::Graphics& g)
             g.setColour (col.withAlpha (0.07f));
             g.fillRect (Rectangle<float> (xl, graph.getY(), xr - xl, graph.getHeight()));
         }
-        // seuil
+        // seuil (pointilles) et niveau reellement mesure par la bande (trait plein) : on voit si elle depasse
         g.setColour (col.withAlpha (b == selected ? 0.7f : 0.35f));
         const float dl[] = { 4.f, 4.f };
         g.drawDashedLine ({ xl, yThr (get ("pmbThr", b)), xr, yThr (get ("pmbThr", b)) }, dl, 2, 1.f);
+        {
+            const float lv = proc.pmbLevel[(size_t) b].load();
+            if (lv > specMin)
+            {
+                const float yl = yThr (lv);
+                g.setColour (col.withAlpha (b == selected ? 0.95f : 0.55f));
+                g.fillRect (Rectangle<float> (xl + (xr - xl) * 0.3f, yl - 1.f, (xr - xl) * 0.4f, 2.f));
+            }
+        }
         // reponse de la bande (gain dynamique)
         Path pr; Path fl;
         bool started = false;
-        for (float x = jmax (graph.getX(), xl - (xr - xl)); x <= jmin (graph.getRight(), xr + (xr - xl)); x += 2.f)
+        for (float x = graph.getX(); x <= graph.getRight(); x += 2.f)   // 2.4b : toute la largeur (la courbe revient bien a 0)
         {
             const float y = yGain (bandResponseDb (b, fOf (x)));
             if (! started) { pr.startNewSubPath (x, y); fl.startNewSubPath (x, yGain (0.f)); fl.lineTo (x, y); started = true; }

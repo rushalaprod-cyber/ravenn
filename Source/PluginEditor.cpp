@@ -149,7 +149,8 @@ void RavennLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
     {
         float zero = 0.f;
         if (slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0) zero = (float) slider.valueToProportionOfLength (0.0);
-        ui::drawVenomKnob (g, b, pos, zero, startAngle, endAngle, ui::violet, slider.isMouseButtonDown() ? 1.f : (slider.isMouseOver() ? 0.35f : 0.f));
+        ui::drawVenomKnob (g, b, pos, zero, startAngle, endAngle, ui::violet, slider.isMouseButtonDown() ? 1.f : (slider.isMouseOver() ? 0.35f : 0.f),
+                           (float) (double) slider.getProperties().getWithDefault ("hz", 1.0));
         return;
     }
     if (ui::appearance.knobStyle == 3)
@@ -1652,7 +1653,7 @@ void AutoMasterPanel::timerCallback()
             status = tr ("Réglages appliqués, ajustement fin du niveau…");
             break;
         case RavennProcessor::amDone:
-            status = tr ("Terminé. ") + proc.getAutoMasterReport();
+            status = juce::String ("done. ") + proc.getAutoMasterReport();
             break;
         default:
             status = refTarget && proc.refState.load() != RavennProcessor::refReady
@@ -2021,7 +2022,7 @@ void ClipGauge::paint (juce::Graphics& g)
     auto dial = r.removeFromLeft (jmin (r.getHeight() * 1.35f, r.getWidth() * 0.55f)).reduced (6.f * s);
     const auto c = Point<float> (dial.getCentreX(), dial.getBottom() - 6.f * s);
     const float rad = jmin (dial.getWidth() * 0.5f, dial.getHeight()) - 4.f * s;
-    const float a0 = -MathConstants<float>::halfPi * 1.25f, a1 = MathConstants<float>::halfPi * 1.25f;
+    const float a0 = -MathConstants<float>::halfPi * 0.92f, a1 = MathConstants<float>::halfPi * 0.92f;   // 2.4b : demi-cercle (l aiguille ne passe plus sous 0)
     auto angOf = [&] (float db) { return a0 + (a1 - a0) * jlimit (0.f, 1.f, -db / 12.f); };
     // zones : 0-3 dB (glace), 3-6 (bleu), 6-12 (blanc)
     struct Z { float from, to; Colour col; };
@@ -2073,42 +2074,115 @@ void GlueMeter::timerCallback()
 {
     const float gr = proc.glueGrAcc.exchange (0.f);
     needle += (gr < needle ? 0.5f : 0.06f) * (gr - needle);
+    t += 1.f / 30.f;
     repaint();
+}
+
+static juce::RangedAudioParameter* glueAmtParam (RavennProcessor& p) { return p.apvts.getParameter ("glueAmt"); }
+
+void GlueMeter::mouseDown (const juce::MouseEvent&)
+{
+    if (auto* pr = glueAmtParam (proc)) { startVal = pr->getValue(); pr->beginChangeGesture(); }
+}
+void GlueMeter::mouseDrag (const juce::MouseEvent& e)
+{
+    if (auto* pr = glueAmtParam (proc))
+        pr->setValueNotifyingHost (juce::jlimit (0.f, 1.f, startVal - (float) e.getDistanceFromDragStartY() / juce::jmax (80.f, (float) getHeight() * 0.9f)));
+}
+void GlueMeter::mouseUp (const juce::MouseEvent&)
+{
+    if (auto* pr = glueAmtParam (proc)) pr->endChangeGesture();
+}
+void GlueMeter::mouseDoubleClick (const juce::MouseEvent&)
+{
+    if (auto* pr = glueAmtParam (proc)) { pr->beginChangeGesture(); pr->setValueNotifyingHost (0.f); pr->endChangeGesture(); }
 }
 
 void GlueMeter::paint (juce::Graphics& g)
 {
     using namespace juce;
-    auto r = getLocalBounds().toFloat().reduced (8.f);
-    // cadran facon VU, fond ivoire tres sombre
-    g.setGradientFill (ColourGradient (Colour (0xff1a2230), r.getCentreX(), r.getY(), Colour (0xff070a0f), r.getCentreX(), r.getBottom(), false));
-    g.fillRoundedRectangle (r, 6.f);
-    g.setColour (ui::edge.brighter (0.4f));
-    g.drawRoundedRectangle (r, 6.f, 1.2f);
-    const auto c = Point<float> (r.getCentreX(), r.getBottom() - r.getHeight() * 0.12f);
-    const float rad = jmin (r.getWidth() * 0.45f, r.getHeight() * 0.75f);
-    const float a0 = -0.85f, a1 = 0.85f;
-    auto angOf = [&] (float db) { return a1 - (a1 - a0) * jlimit (0.f, 1.f, -db / 20.f); };
-    g.setFont (ui::font (10.f, true));
-    for (float db : { 0.f, -2.f, -4.f, -6.f, -8.f, -10.f, -14.f, -20.f })
+    const float s = ui::uiScale;
+    auto r = getLocalBounds().toFloat().reduced (6.f * s);
+    auto* pa = glueAmtParam (proc);
+    const float amt = pa != nullptr ? pa->getValue() : 0.f;
+    const float grN = jlimit (0.f, 1.f, -needle / 8.f);      // 0..1 (8 dB = ecrasement complet)
+    const Colour acc = ui::violet;
+
+    // --- champ de "metaballs" (demi resolution), eclaire comme une matiere noire brillante
+    auto fr = r.withTrimmedTop (22.f * s).withTrimmedBottom (40.f * s);
+    fr = fr.withSizeKeepingCentre (jmin (fr.getWidth(), fr.getHeight() * 1.15f), jmin (fr.getHeight(), fr.getWidth() * 0.85f));
+    const int W = jmax (16, (int) (fr.getWidth() / 2.f)), H = jmax (12, (int) (fr.getHeight() / 2.f));
+    if (field.getWidth() != W || field.getHeight() != H) field = Image (Image::ARGB, W, H, true, SoftwareImageType());
+    const float cx = W * 0.5f, cy = H * 0.5f;
+    const float sep = W * (0.25f - 0.19f * amt);                            // la glue rapproche les gouttes
+    const float squashX = 1.f + 0.2f * grN, squashY = 1.f - 0.24f * grN;   // la compression les ecrase
+    const float rad = (float) jmin (W, H) * (0.17f + 0.03f * amt);
+    struct B { float x, y, r; };
+    const B bl[4] = {
+        { cx - sep + 1.5f * std::sin (t * 1.3f), cy + 1.2f * std::sin (t * 0.9f), rad },
+        { cx + sep + 1.5f * std::sin (t * 1.1f + 2.f), cy + 1.2f * std::cos (t * 0.8f), rad * 0.92f },
+        { cx + 0.8f * std::sin (t * 0.7f), cy + rad * (1.15f + 0.25f * std::sin (t * 0.6f)) * (0.6f + 0.4f * amt), rad * (0.22f + 0.3f * amt) },   // goutte qui pend sous le pont
+        { 0.f, 0.f, 0.f } };
+    auto fieldAt = [&] (float x, float y)
     {
-        const auto p0 = c.getPointOnCircumference (rad, angOf (db)), p1 = c.getPointOnCircumference (rad - 10.f, angOf (db));
-        g.setColour (db <= -10.f ? ui::red : ui::text.withAlpha (0.8f));
-        g.drawLine ({ p0, p1 }, 1.4f);
-        const auto pt = c.getPointOnCircumference (rad + 12.f, angOf (db));
-        g.drawText (String ((int) -db), Rectangle<float> (pt.x - 14.f, pt.y - 7.f, 28.f, 14.f), Justification::centred);
+        float v = 0.f;
+        for (const auto& b : bl)
+        {
+            if (b.r <= 0.01f) continue;
+            const float dx = (x - b.x) / squashX, dy = (y - b.y) / squashY;
+            v += b.r * b.r / (dx * dx + dy * dy + 0.3f);
+        }
+        return v;
+    };
+    const float lx = -0.45f, ly = -0.6f, lz = 0.66f;                     // lumiere en haut a gauche
+    {
+        Image::BitmapData bd (field, Image::BitmapData::readWrite);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+            {
+                const float fx = (float) x, fy = (float) y, v = fieldAt (fx, fy);
+                const float edge = jlimit (0.f, 1.f, (v - 1.f) * 4.f);
+                if (edge <= 0.f) { bd.setPixelColour (x, y, Colours::transparentBlack); continue; }
+                // normale de la surface : pente du champ (bombee au bord, plate au coeur)
+                // hauteur spherique : pour une goutte seule f = r2/d2, donc z = r * sqrt (1 - 1/f)
+                auto hgt = [&] (float px_, float py_) { return rad * std::sqrt (jmax (0.f, 1.f - 1.f / jmax (1.f, fieldAt (px_, py_)))); };
+                const float gx = 0.5f * (hgt (fx + 1.f, fy) - hgt (fx - 1.f, fy)), gy = 0.5f * (hgt (fx, fy + 1.f) - hgt (fx, fy - 1.f));
+                const float nx = -gx, ny = -gy;
+                const float nl = 1.f / std::sqrt (nx * nx + ny * ny + 1.f);
+                const float n0 = nx * nl, n1 = ny * nl, n2 = nl;
+                const float diff = jmax (0.f, n0 * lx + n1 * ly + n2 * lz);
+                // reflet speculaire (Blinn) : demi vecteur entre la lumiere et la vue (0, 0, 1)
+                const float hx = lx, hy = ly, hz = lz + 1.f, hn = 1.f / std::sqrt (hx * hx + hy * hy + hz * hz);
+                const float spec = std::pow (jmax (0.f, (n0 * hx + n1 * hy + n2 * hz) * hn), 60.f);
+                const float rim = std::pow (1.f - n2, 3.f);
+                Colour col = Colour (0xff040306).interpolatedWith (acc, 0.08f + 0.6f * diff * diff * diff)
+                                 .interpolatedWith (acc.brighter (0.6f), 0.5f * rim)
+                                 .interpolatedWith (Colours::white, jmin (1.f, spec * 0.9f));
+                bd.setPixelColour (x, y, col.withAlpha (edge));
+            }
     }
-    g.setColour (ui::dim);
-    g.drawText (ui::en ("RÉDUCTION DE GAIN (dB)"), Rectangle<float> (r.getX(), c.y - rad * 0.45f, r.getWidth(), 14.f), Justification::centred);
-    const auto tip = c.getPointOnCircumference (rad - 4.f, angOf (needle));
-    g.setColour (Colours::black.withAlpha (0.5f));
-    g.drawLine ({ c.translated (2.f, 2.f), tip.translated (2.f, 2.f) }, 2.5f);
-    g.setColour (ui::red);
-    g.drawLine ({ c, tip }, 2.f);
+    // ombre douce sous la matiere, qui s ecrase avec la compression
+    g.setColour (Colours::black.withAlpha (0.45f));
+    g.fillEllipse (fr.withSizeKeepingCentre (fr.getWidth() * (0.55f + 0.25f * amt) * squashX, fr.getHeight() * 0.08f).translated (0.f, fr.getHeight() * 0.3f));
+    g.setImageResamplingQuality (Graphics::highResamplingQuality);
+    g.setOpacity (1.f);   // drawImage reprend l opacite de la couleur courante (le halo a 4 %)
+    g.drawImage (field, fr, RectanglePlacement::stretchToFit);
+
+    // --- quantite en haut, reduction de gain en bas, aide discrete
     g.setColour (ui::text);
-    g.fillEllipse (c.x - 6.f, c.y - 6.f, 12.f, 12.f);
-    g.setFont (ui::font (16.f, true));
-    g.drawText (String (needle, 1) + " dB", r.removeFromBottom (24.f), Justification::centred);
+    g.setFont (ui::font (15.f * s, true));
+    g.drawText ("glue " + String (roundToInt (amt * 100.f)) + " %", r.removeFromTop (20.f * s), Justification::centred);
+    auto bot = r.removeFromBottom (38.f * s);
+    auto bar = bot.removeFromTop (6.f * s).withSizeKeepingCentre (r.getWidth() * 0.6f, 3.f * s);
+    g.setColour (ui::track); g.fillRoundedRectangle (bar, 1.5f * s);
+    g.setColour (acc.withAlpha (0.9f));
+    g.fillRoundedRectangle (bar.withSizeKeepingCentre (bar.getWidth() * grN, bar.getHeight()), 1.5f * s);
+    g.setColour (ui::text.withAlpha (0.85f));
+    g.setFont (ui::font (13.f * s, false));
+    g.drawText (String (needle, 1) + " db", bot.removeFromTop (17.f * s), Justification::centred);
+    g.setColour (ui::dim.withAlpha (isMouseOver() ? 0.9f : 0.5f));
+    g.setFont (ui::font (11.f * s, false));
+    g.drawText ("drag to glue  .  double-click to reset", bot, Justification::centred);
 }
 
 void VhsInfo::show (const juce::String& t, const juce::String& v, const juce::String& x)
@@ -2582,8 +2656,8 @@ RavennEditor::RavennEditor (RavennProcessor& p)
       specCut   (p.apvts, "specCut",   "CUT ONLY",   ui::amber,  tr ("L'équilibreur ne fait que creuser, jamais remonter.")),
       dsAuto    (p.apvts, "dsAuto",    "AUTO",       ui::green,  tr ("De-esser automatique : le seuil suit tout seul le niveau habituel des aigus, seules les sifflantes qui dépassent sont réduites.")),
       glueOn    (p.apvts, "glueOn",    "GLUE ON",    ui::cyan,   tr ("Active le glue (compresseur de bus) : il soude les éléments entre eux.")),
-      glueRatio (p.apvts, "glueRatio", ui::violet, tr ("Ratio : 1,5 et 2 = colle douce, 4 = tenue ferme, 10 = écrasé.")),
-      glueAtt   (p.apvts, "glueAtt",   ui::pink,   tr ("Attaque : lente (10-30 ms) = les transitoires passent, rapide = tout est tenu.")),
+      glueRatio (p.apvts, "glueRatio", ui::violet, tr ("Ratio : 1,5 et 2 = colle douce, 4 = tenue ferme, 10 = écrasé."), { "soft", "smooth", "firm", "tight" }),
+      glueAtt   (p.apvts, "glueAtt",   ui::pink,   tr ("Attaque : lente (10-30 ms) = les transitoires passent, rapide = tout est tenu."), { "grip", "quick", "fast", "punch", "groove", "bloom" }),
       glueRel   (p.apvts, "glueRel",   ui::pink,   tr ("Relâchement : AUTO s'adapte à la musique (conseillé).")),
       glueHpf   (p.apvts, "glueHpf",   ui::pink,   tr ("Filtre du détecteur : le grave ne fait plus pomper le glue.")),
       limStyle  (p.apvts, "limStyle",  tr ("Caractère du limiteur : Transparent, Punchy, Dynamic, Allround, Aggressive, Modern, Bus, Safe, Stealth (arrondit avant de limiter).")),
@@ -2622,8 +2696,10 @@ RavennEditor::RavennEditor (RavennProcessor& p)
       homeGlue (p.apvts, "glueAmt", "GLUE", ui::violet, tr ("GLUE : colle le mix comme un compresseur de bus. 0 = rien, plus tu montes, plus ça se tient ensemble.")),
       homeKick (p.apvts, "kick", "KICK", ui::violet, tr ("KICK PRESENCE : pousse le corps et le clic du kick seulement quand il frappe ; la basse et la voix ne bougent pas.")),
       homeWave (p),
+      linkPill (p.apvts, "intensityLink", "link", ui::violet, tr ("LINK : INTENSITY devient une macro et bouge vraiment TALON, WINGS, BASS DEPTH, KICK, GLUE et 3D. Sans LINK, elle ajoute une couche bonus invisible par-dessus tes réglages.")),
       pmbView (p),
-      limCharSeg (p.apvts, "limChar", ui::cyan, tr ("Caractère voulu pour AUTO LIMIT : clean (transparent), punchy (le kick passe), warm (chaud), clip (agressif), loud (dense)."))
+      limCharSeg (p.apvts, "limChar", ui::cyan, tr ("Caractère voulu pour AUTO LIMIT : clean (transparent), punchy (le kick passe), warm (chaud), clip (agressif), loud (dense).")),
+      glueAmtK (p.apvts, "glueAmt", "GLUE", ui::red, tr ("Quantité de glue : colle le mix comme un compresseur de bus. Le volume est compensé automatiquement."))
 {
     setLookAndFeel (&lnf);
 
@@ -2657,6 +2733,18 @@ RavennEditor::RavennEditor (RavennProcessor& p)
         place (*c, 4);
     place (pmbView, 5);   // 2.3 : bandes libres a la place de l ancien 4 bandes
     place (limCharSeg, 3); place (autoLimitBtn, 3);
+    place (glueAmtK, 8);
+    place (linkPill, homePage);
+    // 2.4b : LINK : INTENSITY bouge vraiment les reglages qu elle pousse (comme une macro)
+    orb.onValue = [this] (float v)
+    {
+        if (proc.apvts.getRawParameterValue ("intensityLink")->load() < 0.5f) return;
+        static const std::pair<const char*, float> targets[] = { { "talon", 0.6f }, { "wings", 0.5f }, { "depth", 0.5f },
+                                                                 { "kick", 0.5f }, { "glueAmt", 0.35f }, { "depth3d", 0.4f } };
+        for (auto& [id, k] : targets)
+            if (auto* prm = proc.apvts.getParameter (id))
+                prm->setValueNotifyingHost (prm->convertTo0to1 (juce::jlimit (0.f, 100.f, v * k)));
+    };
     autoLimitBtn.setButtonText ("auto limit");
     autoLimitBtn.setColour (juce::TextButton::buttonOnColourId, ui::cyan);
     autoLimitBtn.setTooltip (tr ("AUTO LIMIT : règle le limiteur (style, attaque, release, lookahead, soft clip) selon le caractère choisi à gauche et la dynamique de ton morceau. Une seule étape d’undo."));
@@ -3003,12 +3091,12 @@ RavennEditor::RavennEditor (RavennProcessor& p)
     setSize (juce::roundToInt (baseW * juce::jlimit (0.75f, 1.5f, ui::appearance.scale)), juce::roundToInt (baseH * juce::jlimit (0.75f, 1.5f, ui::appearance.scale)));
 
     // 2.3b : interface allegee. Ces reglages restent (compatibilite des presets) mais quittent l ecran.
-    for (auto* c : std::initializer_list<juce::Component*> { &analog, &air, &voiceFocus, &depth3dFreq, &depth3dHi, &spaceLow, &noLatency })
+    for (auto* c : std::initializer_list<juce::Component*> { &analog, &voiceFocus, &depth3dFreq, &depth3dHi, &depth3dQ, &spaceLow, &space, &spaceSize, &noLatency,
+                                                             &glueOn, &glueAuto, &glueThr, &glueMakeup, &glueRel, &glueHpf })
     {
         for (auto& pr : pageOf) if (pr.first == c) pr.second = -1;
         c->setVisible (false);
     }
-    for (auto& pr : pageOf) if (pr.first == &body) pr.second = 2;   // BODY rejoint le rack (CHARACTER)
     // 2.3 : undo / redo = fleches dessinees
     undoBtn.setButtonText ({}); undoBtn.getProperties().set ("icon", "undo");
     redoBtn.setButtonText ({}); redoBtn.getProperties().set ("icon", "redo");
@@ -3332,6 +3420,7 @@ void RavennEditor::timerCallback()
     }
     if (page == 6) repaint (dsInfoArea);
 
+    repaint (header);   // 2.4b : indicateur CPU / latence
     // Undo : une etape par geste (rien tant que la souris est enfoncee)
     if (! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
         proc.undo.beginNewTransaction();
@@ -3515,7 +3604,27 @@ void RavennEditor::paint (juce::Graphics& g)
                     bd.setPixelColour (x, y, Colours::white.withAlpha (na));
                 }
         }
-        g.drawImageTransformed (ravenCrisp, AffineTransform::scale (1.f / px).translated (box.getX(), box.getY()));
+        // 2.4b : corbeau VECTORIEL (net a toutes les tailles), puis le logo "(r)" en blanc, petit
+        // 2.5b : le corbeau vectoriel tres legerement floute (rendu une fois a la taille physique, puis mis en cache)
+        const auto& rv = ui::ravenVector();
+        if (! rv.isEmpty())
+        {
+            if (ravenSoft.getWidth() != tw || ravenSoft.getHeight() != th)
+            {
+                Image sharp (Image::ARGB, tw, th, true);
+                {
+                    Graphics gi (sharp);
+                    gi.setColour (Colours::white);
+                    gi.fillPath (rv, rv.getTransformToScaleToFit (Rectangle<float> (1.f, 1.f, (float) tw - 2.f, (float) th - 2.f), true));
+                }
+                ravenSoft = Image (Image::ARGB, tw, th, true);
+                ImageConvolutionKernel k (5);
+                k.createGaussianBlur (0.9f * px);
+                k.applyToImage (ravenSoft, sharp, sharp.getBounds());
+            }
+            g.drawImageTransformed (ravenSoft, AffineTransform::scale (1.f / px).translated (box.getX(), box.getY()));
+        }
+        else g.drawImageTransformed (ravenCrisp, AffineTransform::scale (1.f / px).translated (box.getX(), box.getY()));
         la.removeFromLeft (rw + 6.f * s);
     }
     auto word = la.removeFromTop (la.getHeight() * 0.66f);
@@ -3526,10 +3635,18 @@ void RavennEditor::paint (juce::Graphics& g)
         g.setFont (tf);
         auto full = word.withHeight (word.getHeight() + la.getHeight());
         g.drawFittedText ("ravenn", full.toNearestInt(), Justification::centredLeft, 1, 0.8f);
+        {
+            // 2.5b : le logo "(r)" en exposant juste apres le nom (comme un exposant)
+            const auto rm = ui::rMark();
+            const float ms = tf.getHeight() * 0.36f;
+            const float rx = full.getX() + GlyphArrangement::getStringWidth (tf, "ravenn") + 2.f * s;
+            g.setColour (Colours::white);
+            g.fillPath (rm, rm.getTransformToScaleToFit (Rectangle<float> (rx, full.getCentreY() - tf.getHeight() * 0.42f, ms, ms), true));
+        }
         g.setColour (ui::dim);
         g.setFont (ui::font (10.5f * s));
         g.drawText (String ("v") + JucePlugin_VersionString,
-                    full.withTrimmedLeft (GlyphArrangement::getStringWidth (tf, "ravenn") + 8.f * s).translated (0, 4.f * s), Justification::centredLeft);
+                    full.withTrimmedLeft (GlyphArrangement::getStringWidth (tf, "ravenn") + tf.getHeight() * 0.36f + 8.f * s).translated (0, 4.f * s), Justification::centredLeft);
     }
     else if (ui::asc())
     {
@@ -3550,6 +3667,18 @@ void RavennEditor::paint (juce::Graphics& g)
     }
 
 
+    {
+        // 2.4b : mini indicateur CPU + latence (en-tete, a gauche de bypass)
+        const float cpu = proc.cpuLoad.load() * 100.f;
+        const double fsr = proc.getSampleRate() > 0 ? proc.getSampleRate() : 48000.0;
+        const double latMs = 1000.0 * (double) proc.getLatencySamples() / fsr;
+        auto ir = Rectangle<float> (866.f * s, 18.f * s, 104.f * s, 34.f * s);
+        g.setFont (ui::font (10.5f * s));
+        g.setColour (cpu > 60.f ? ui::red : ui::dim);
+        g.drawText ("cpu " + String (roundToInt (cpu)) + " %", ir.removeFromTop (ir.getHeight() * 0.5f), Justification::centredRight);
+        g.setColour (ui::dim);
+        g.drawText ("latency " + String (latMs, 1) + " ms", ir, Justification::centredRight);
+    }
     auto tag = [&] (Component& c, const String& t)
     {
         if (! c.isVisible()) return;
@@ -3663,6 +3792,7 @@ void RavennEditor::resized()
     homeWings.setBounds (R (734, 150, 170, 200));
     homeKick.setBounds (R (150, 430, 120, 150));
     homeGlue.setBounds (R (730, 430, 120, 150));
+    linkPill.setBounds (R (604, 540, 62, 22));
     homeWave.setBounds (R (12, 606, 976, 182));
 
     auto area = [&] (const juce::String& title) -> juce::Rectangle<int>&
@@ -3751,18 +3881,21 @@ void RavennEditor::resized()
     }
 
     // ================= PAGE 1 : TONE
-    area ("EQ")        = R (12, Y, 300, H);
-    area ("VOICE")     = R (324, Y, 330, H);
-    area ("FRESH AIR") = R (666, Y, 150, H);
-    area ("SPACE")     = R (828, Y, 160, H);
+    // 2.4b : FRESH AIR fusionne dans l EQ (mid air + high air), SPACE fusionne dans la 3D
+    area ("EQ")        = R (12, Y, 380, H);
+    area ("VOICE")     = R (404, Y, 584, H);
+    area ("FRESH AIR") = {};
+    area ("SPACE")     = {};
     {
         auto a = inner ("EQ");
-        const int rh = a.getHeight() / 3, w = a.getWidth() / 3;
+        const int rh = (a.getHeight() - px (40)) / 2, w = a.getWidth() / 3;
         auto r1 = a.removeFromTop (rh), r2 = a.removeFromTop (rh), r3 = a;
         tilt.setBounds (r1.removeFromLeft (w).reduced (px (3)));
         lowShelf.setBounds (r1.removeFromLeft (w).reduced (px (3)));
+        airMid.setBounds (r1.reduced (px (3)));
         lowCut.setBounds (r2.removeFromLeft (w).reduced (px (3)));
         highCut.setBounds (r2.removeFromLeft (w).reduced (px (3)));
+        air.setBounds (r2.reduced (px (3)));
         eqPos.setBounds (r3.withSizeKeepingCentre (px (160), px (28)));
     }
     {
@@ -3783,18 +3916,6 @@ void RavennEditor::resized()
         voice.setBounds (a.removeFromLeft (w).reduced (px (2)));
         voiceFreq.setBounds (a.removeFromLeft (w).reduced (px (2)));
         voiceQ.setBounds (a.reduced (px (2)));
-    }
-    {
-        auto a = inner ("FRESH AIR");
-        airMid.setBounds (a.removeFromTop (a.getHeight() / 2).reduced (px (6)));
-        air.setBounds (a.reduced (px (6)));
-    }
-    {
-        auto a = inner ("SPACE");
-        const int rh = a.getHeight() / 3;
-        space.setBounds (a.removeFromTop (rh).reduced (px (4)));
-        spaceSize.setBounds (a.removeFromTop (rh).reduced (px (8)));
-        spaceLow.setBounds (a.reduced (px (8)));
     }
 
     // ================= PAGE 7 : STEREO
@@ -3824,11 +3945,8 @@ void RavennEditor::resized()
         a.removeFromTop (px (6));
         d3View.setBounds (a.removeFromTop (px (84)));
         a.removeFromTop (px (6));
-        const int w = a.getWidth() / 4;
-        depth3d.setBounds (a.removeFromLeft (w).reduced (px (2)));
-        depth3dFreq.setBounds (a.removeFromLeft (w).reduced (px (2)));
-        depth3dHi.setBounds (a.removeFromLeft (w).reduced (px (2)));
-        depth3dQ.setBounds (a.reduced (px (2)));
+        // 2.4b : un seul reglage de profondeur et d espace (stereo spectrale, sans phase)
+        depth3d.setBounds (a.withSizeKeepingCentre (juce::jmin (a.getWidth(), px (170)), a.getHeight()).reduced (px (2)));
     }
 
     // ================= PAGE 8 : GLUE
@@ -3836,20 +3954,15 @@ void RavennEditor::resized()
     area ("GLUE METER") = R (624, Y, 364, H);
     {
         auto a = inner ("GLUE");
-        auto top = a.removeFromTop (px (34));
-        glueOn.setBounds (top.removeFromLeft (px (130)));
-        top.removeFromLeft (px (10));
-        glueAuto.setBounds (top.removeFromLeft (px (130)));
-        a.removeFromTop (px (8));
-        auto knobs = a.removeFromTop (a.getHeight() * 40 / 100);
-        const int w = knobs.getWidth() / 3;
-        glueThr.setBounds (knobs.removeFromLeft (w).reduced (px (4)));
-        glueMakeup.setBounds (knobs.removeFromLeft (w).reduced (px (4)));
-        glueMix.setBounds (knobs.reduced (px (4)));
+        // 2.4b : glue simplifiee : quantite + mix, puis douceur (ratio) et vitesse (attaque). Le reste est automatique.
+        auto knobs = a.removeFromTop (a.getHeight() * 52 / 100);
+        const int w = knobs.getWidth() / 2;
+        glueAmtK.setBounds (knobs.removeFromLeft (w).reduced (px (10)));
+        glueMix.setBounds (knobs.reduced (px (10)));
         a.removeFromTop (px (10));
-        const int rowH = juce::jmin (px (30), (a.getHeight() - px (10)) / 4 - px (14));
-        auto row = [&] (Segmented& sg) { a.removeFromTop (px (14)); sg.setBounds (a.removeFromTop (rowH)); };
-        row (glueRatio); row (glueAtt); row (glueRel); row (glueHpf);
+        const int rowH = juce::jmin (px (32), (a.getHeight() - px (10)) / 2 - px (16));
+        auto row = [&] (Segmented& sg) { a.removeFromTop (px (16)); sg.setBounds (a.removeFromTop (rowH)); };
+        row (glueRatio); row (glueAtt);
     }
     glueMeter.setBounds (inner ("GLUE METER"));
     // ================= PAGE 2 : SATURATION & CHARACTER
@@ -4039,11 +4152,6 @@ void RavennEditor::resized()
         const auto ar = area ("LIMITER");
         autoLimitBtn.setBounds (ar.getRight() - px (124), ar.getY() + px (7), px (84), px (22));
         limCharSeg.setBounds (ar.getRight() - px (420), ar.getY() + px (7), px (290), px (22));
-    }
-    {
-        // 2.3b : BODY rejoint le rack (en haut a droite du panneau CHARACTER)
-        const auto ar = area ("CHARACTER");
-        body.setBounds (ar.getRight() - px (132), ar.getY() + px (7), px (84), px (22));
     }
     background = {};
 }

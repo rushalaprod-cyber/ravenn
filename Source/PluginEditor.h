@@ -35,16 +35,8 @@ namespace ui
     inline float uiScale = 1.f;                 // echelle de la fenetre (posee par l'editeur)
     inline juce::Font font (float h, bool bold = false, float kerning = 0.f)
     {
-        if (h < 15.5f * uiScale)
-        {
-           #if JUCE_MAC
-            const char* sys = "Helvetica Neue";
-           #else
-            const char* sys = "Segoe UI";
-           #endif
-            return juce::Font (juce::FontOptions (sys, juce::jmax (7.f, h * 1.04f), bold ? juce::Font::bold : juce::Font::plain)
-                                   .withKerningFactor (0.01f));
-        }
+        // 2.4b : Aldine partout (retour demande) ; les petits textes un peu plus petits et un peu espaces
+        if (h < 15.5f * uiScale) { h *= 0.93f; kerning = juce::jmax (kerning, 0.04f); }
         if (auto tf = aldineTypeface())
             return juce::Font (juce::FontOptions (tf).withHeight (juce::jmax (6.f, h * 0.98f)).withKerningFactor (kerning * 0.6f));
         return juce::Font (juce::FontOptions (juce::jmax (6.f, h), bold ? juce::Font::bold : juce::Font::plain)
@@ -116,9 +108,11 @@ namespace ui
     inline juce::String vt (const juce::String& s) { return lower (s); }
     // litteraux du code source : UTF-8 (sinon "APRÈS" devient "aprÈs")
     inline juce::String vt (const char* s) { return vt (juce::String::fromUTF8 (s)); }
-    void drawVenomKnob (juce::Graphics&, juce::Rectangle<float> bounds, float pos, float zeroPos, float startAngle, float endAngle, juce::Colour accent, float glow = 0.f);
+    void drawVenomKnob (juce::Graphics&, juce::Rectangle<float> bounds, float pos, float zeroPos, float startAngle, float endAngle, juce::Colour accent, float glow = 0.f, float zoom = 1.f);
     void drawVenomPanel (juce::Graphics&, juce::Rectangle<float>, float s);
     void drawVenomBackground (juce::Graphics&, juce::Rectangle<float> area, juce::Point<float> vanishing, float s);
+    const juce::Path& ravenVector();   // 2.4b : corbeau vectoriel (trace du tatouage)
+    juce::Path rMark();                // 2.4b : logo "(r)"
     void drawTitaniumKnob (juce::Graphics&, juce::Rectangle<float> bounds, float pos, float zeroPos, float startAngle, float endAngle,
                            juce::Colour fill, const juce::String& valueText);
 }
@@ -459,16 +453,22 @@ private:
     float lift = 0.f;
 };
 
-// VU a aiguille du GLUE
+// 2.5b : GLUE ludique : deux gouttes visqueuses que la glue rapproche et fait fusionner ;
+// la reduction de gain les ecrase en rythme. Glisser verticalement = quantite de glue.
 class GlueMeter : public juce::Component, private juce::Timer
 {
 public:
-    explicit GlueMeter (RavennProcessor& p) : proc (p) { startTimerHz (30); }
+    explicit GlueMeter (RavennProcessor& p) : proc (p) { startTimerHz (30); setRepaintsOnMouseActivity (true); }
     void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
 private:
     void timerCallback() override;
     RavennProcessor& proc;
-    float needle = 0.f;
+    float needle = 0.f, t = 0.f, startVal = 0.f;
+    juce::Image field;
 };
 
 // Ecran VHS : informations sur le reglage survole
@@ -603,8 +603,15 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    // 2.5b : seul le disque et son anneau captent la souris (le bouton LINK a cote reste cliquable)
+    bool hitTest (int x, int y) override
+    {
+        const auto oa = orbArea();
+        return juce::Point<float> ((float) x, (float) y).getDistanceFrom (oa.getCentre()) < oa.getWidth() * 0.5f * 1.28f;
+    }
     juce::Rectangle<float> orbArea() const;
     void triggerFlash() { flash = 1.f; }   // moment fort : auto master fini, preset, A/B
+    std::function<void (float)> onValue;   // 2.4b : mode link (macro)
 private:
     void timerCallback() override;
     void render();
@@ -748,7 +755,7 @@ private:
         void mouseExit (const juce::MouseEvent& e) override  { set (e.eventComponent, false); }
         static float amountFor (juce::Component* c)
         {
-            if (dynamic_cast<juce::Slider*> (c) != nullptr) return 1.012f;   // potards (tres discret)
+            if (dynamic_cast<juce::Slider*> (c) != nullptr) return 1.05f;    // potards : le bouton seul (l arc reste fixe)
             if (dynamic_cast<juce::Button*> (c) != nullptr) return 1.008f;   // boutons, pastilles, onglets
             return 0.f;
         }
@@ -766,6 +773,13 @@ private:
                 if (it.c == nullptr) { it.cur = it.target = 1.f; continue; }
                 it.cur += (it.target - it.cur) * 0.28f;
                 if (std::abs (it.target - it.cur) < 0.0015f) it.cur = it.target;
+                if (dynamic_cast<juce::Slider*> (it.c.getComponent()) != nullptr)
+                {
+                    // potard : seul le bouton grossit (le demi-cercle de valeur ne bouge pas)
+                    it.c->getProperties().set ("hz", it.cur);
+                    it.c->repaint();
+                    continue;
+                }
                 const auto b = it.c->getBounds().toFloat();
                 it.c->setTransform (it.cur == 1.f ? juce::AffineTransform() : juce::AffineTransform::scale (it.cur, it.cur, b.getCentreX(), b.getCentreY()));
             }
@@ -788,15 +802,17 @@ private:
     OrbView orb;
     NeonKnob homeTalon, homeWings, homeGlue, homeKick;
     ClipWave homeWave;
+    Pill linkPill;                        // 2.4b : INTENSITY en macro
     ProMbView pmbView;
     Segmented limCharSeg;                // 2.3b : caractere de l auto limit
+    NeonKnob glueAmtK;                   // 2.4b : quantite de glue (page GLUE)
     juce::TextButton autoLimitBtn;
     static constexpr int homePage = 9;
 
     std::vector<Panel> panels;
     std::vector<std::pair<juce::Component*, int>> pageOf;
     juce::Rectangle<int> header, logoArea, tabArea, refInfoArea, scInfoArea, dsInfoArea;
-    juce::Image background, ravenImg, ravenCrisp, coverImg;
+    juce::Image background, ravenImg, ravenCrisp, coverImg, ravenSoft;
     juce::String shownPreset, refText, scText;
     int shownAB = -1, page = 0, bgPage = -1;
     float bgScale = 0.f;

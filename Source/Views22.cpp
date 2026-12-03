@@ -1,5 +1,7 @@
 // ravenn 2.2 / 2.3 : design VENOM (orbe de liquide noir, boutons usines, panneaux sobres, fond noir en perspective)
 #include "PluginEditor.h"
+#include <BinaryData.h>
+#include <unordered_map>
 
 namespace
 {
@@ -66,7 +68,7 @@ namespace
 //==============================================================================
 OrbView::OrbView (RavennProcessor& p)
     : proc (p),
-      att (*p.apvts.getParameter ("intensity"), [this] (float v) { val = v / 100.f; repaint(); }, nullptr)
+      att (*p.apvts.getParameter ("intensity"), [this] (float v) { val = v / 100.f; repaint(); if (onValue) onValue (v); }, nullptr)
 {
     static const std::vector<float> shared = makeNoise();
     noise = shared;
@@ -330,7 +332,7 @@ void OrbView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDet
 //==============================================================================
 namespace ui
 {
-    void drawVenomKnob (juce::Graphics& g, juce::Rectangle<float> b, float pos, float zero, float a0, float a1, juce::Colour accent, float glow)
+    void drawVenomKnob (juce::Graphics& g, juce::Rectangle<float> b, float pos, float zero, float a0, float a1, juce::Colour accent, float glow, float zoom)
     {
         using namespace juce;
         const float r = b.getWidth() * 0.5f;
@@ -353,7 +355,7 @@ namespace ui
             g.strokePath (v, PathStrokeType (lw, PathStrokeType::curved, PathStrokeType::rounded));
         }
         // corps : ombre, degrade, stries, chapeau, reflet
-        const float kr = r * 0.72f;
+        const float kr = r * 0.72f * zoom;   // 2.4b : seul le bouton grossit au survol
         g.setColour (Colours::black.withAlpha (0.6f));
         g.fillEllipse (Rectangle<float> (kr * 2.f, kr * 2.f).withCentre (c.translated (0, kr * 0.08f)));
         g.setGradientFill (ColourGradient (Colour (0xff3a3a42).brighter (0.12f * glow), c.x - kr * 0.2f, c.y - kr * 0.44f, Colour (0xff0c0c0e), c.x + kr * 0.5f, c.y + kr, true));
@@ -371,9 +373,6 @@ namespace ui
         g.fillEllipse (Rectangle<float> (cr * 2.f, cr * 2.f).withCentre (c));
         g.setColour (Colour (0xff26262c));
         g.drawEllipse (Rectangle<float> (cr * 2.f, cr * 2.f).withCentre (c), 1.f);
-        Path hl; hl.addCentredArc (c.x, c.y, cr * 0.96f, cr * 0.96f, 0.f, -1.05f, 0.35f, true);
-        g.setColour (Colours::white.withAlpha (0.12f));
-        g.strokePath (hl, PathStrokeType (jmax (0.8f, r * 0.025f)));
         const auto dp = c.getPointOnCircumference (cr * 0.78f, ap);
         g.setColour (accent);
         g.fillEllipse (Rectangle<float> (r * 0.09f, r * 0.09f).withCentre (dp));
@@ -414,5 +413,108 @@ namespace ui
             g.setColour (Colours::white.withAlpha (0.004f + 0.01f * z));
             g.drawHorizontalLine (roundToInt (ceilY - (ceilY - a.getY()) * z), a.getX(), a.getRight());
         }
+    }
+}
+
+//==============================================================================
+// 2.4b : LOGOS VECTORIELS (nets a toutes les tailles, 4K comprise)
+namespace ui
+{
+    // Corbeau : contours de l'image du tatouage tracés une fois (marching squares), puis dessinés en vectoriel
+    const juce::Path& ravenVector()
+    {
+        static juce::Path path;
+        static bool done = false;
+        if (done) return path;
+        done = true;
+        auto src = juce::ImageCache::getFromMemory (BinaryData::raven_png, BinaryData::raven_pngSize);
+        if (! src.isValid()) return path;
+        const int H = 520, W = juce::jmax (8, juce::roundToInt (H * (float) src.getWidth() / (float) src.getHeight()));
+        auto img = src.rescaled (W, H, juce::Graphics::highResamplingQuality).convertedToFormat (juce::Image::ARGB);
+        std::vector<float> a ((size_t) ((W + 2) * (H + 2)), 0.f);   // bord vide : contours toujours fermes
+        {
+            juce::Image::BitmapData bd (img, juce::Image::BitmapData::readOnly);
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x)
+                    a[(size_t) ((y + 1) * (W + 2) + x + 1)] = bd.getPixelColour (x, y).getFloatAlpha();
+        }
+        const int GW = W + 2, GH = H + 2;
+        auto A = [&] (int x, int y) { return a[(size_t) (y * GW + x)]; };
+        constexpr float T = 0.45f;
+        // identifiant d'arete : horizontale (x,y)-(x+1,y) = 2*(y*GW+x) ; verticale (x,y)-(x,y+1) = 2*(y*GW+x)+1
+        std::unordered_map<int, juce::Point<float>> pos;
+        std::unordered_map<int, std::vector<int>> adj;
+        auto edgePt = [&] (int id)
+        {
+            auto it = pos.find (id);
+            if (it != pos.end()) return it->second;
+            const int base = id / 2, x = base % GW, y = base / GW;
+            juce::Point<float> p;
+            if (id % 2 == 0) { const float v0 = A (x, y), v1 = A (x + 1, y); const float t = (T - v0) / (v1 - v0 + 1e-9f); p = { (float) x + t, (float) y }; }
+            else             { const float v0 = A (x, y), v1 = A (x, y + 1); const float t = (T - v0) / (v1 - v0 + 1e-9f); p = { (float) x, (float) y + t }; }
+            pos[id] = p;
+            return p;
+        };
+        auto link = [&] (int e0, int e1) { edgePt (e0); edgePt (e1); adj[e0].push_back (e1); adj[e1].push_back (e0); };
+        for (int y = 0; y < GH - 1; ++y)
+            for (int x = 0; x < GW - 1; ++x)
+            {
+                const int c = (A (x, y) > T ? 8 : 0) | (A (x + 1, y) > T ? 4 : 0) | (A (x + 1, y + 1) > T ? 2 : 0) | (A (x, y + 1) > T ? 1 : 0);
+                if (c == 0 || c == 15) continue;
+                const int top = 2 * (y * GW + x), bot = 2 * ((y + 1) * GW + x), left = 2 * (y * GW + x) + 1, right = 2 * (y * GW + x + 1) + 1;
+                switch (c)
+                {
+                    case 1: case 14: link (left, bot); break;
+                    case 2: case 13: link (bot, right); break;
+                    case 3: case 12: link (left, right); break;
+                    case 4: case 11: link (top, right); break;
+                    case 6: case 9:  link (top, bot); break;
+                    case 7: case 8:  link (left, top); break;
+                    case 5:  link (left, top); link (bot, right); break;
+                    case 10: link (top, right); link (left, bot); break;
+                    default: break;
+                }
+            }
+        // on relie les segments en contours fermes
+        std::unordered_map<int, bool> used;
+        for (auto& [start, _] : adj)
+        {
+            if (used[start]) continue;
+            std::vector<juce::Point<float>> pts;
+            int prev = -1, cur = start;
+            while (cur != -1 && ! used[cur])
+            {
+                used[cur] = true;
+                pts.push_back (pos[cur]);
+                int next = -1;
+                for (int n : adj[cur]) if (n != prev && ! used[n]) { next = n; break; }
+                prev = cur; cur = next;
+            }
+            if (pts.size() < 3) continue;
+            path.startNewSubPath (pts[0]);
+            for (size_t i = 1; i < pts.size(); ++i) path.lineTo (pts[i]);
+            path.closeSubPath();
+        }
+        path.setUsingNonZeroWinding (false);   // pair-impair : les trous restent des trous
+        return path;
+    }
+
+    // Logo "(r)" de l'utilisateur : anneau + r minuscule (geometrie de son fichier, 1932 px de cote)
+    juce::Path rMark()
+    {
+        juce::Path p;
+        p.addEllipse (242.f, 242.f, 1448.f, 1448.f);            // anneau exterieur
+        p.addEllipse (476.f, 476.f, 980.f, 980.f);              // trou interieur
+        p.startNewSubPath (734.f, 619.f);                       // le r
+        p.lineTo (942.f, 619.f);
+        p.lineTo (946.f, 757.f);
+        p.cubicTo (995.f, 640.f, 1090.f, 590.f, 1197.f, 609.f);
+        p.lineTo (1197.f, 818.f);
+        p.cubicTo (1050.f, 805.f, 952.f, 840.f, 952.f, 1000.f);
+        p.lineTo (952.f, 1326.f);
+        p.lineTo (734.f, 1326.f);
+        p.closeSubPath();
+        p.setUsingNonZeroWinding (false);
+        return p;
     }
 }
