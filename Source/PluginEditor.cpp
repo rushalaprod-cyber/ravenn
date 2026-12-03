@@ -3605,24 +3605,12 @@ void RavennEditor::paint (juce::Graphics& g)
                 }
         }
         // 2.4b : corbeau VECTORIEL (net a toutes les tailles), puis le logo "(r)" en blanc, petit
-        // 2.5b : le corbeau vectoriel tres legerement floute (rendu une fois a la taille physique, puis mis en cache)
+        // 2.5 : corbeau vectoriel net (le flou a ete essaye puis retire a la demande)
         const auto& rv = ui::ravenVector();
         if (! rv.isEmpty())
         {
-            if (ravenSoft.getWidth() != tw || ravenSoft.getHeight() != th)
-            {
-                Image sharp (Image::ARGB, tw, th, true);
-                {
-                    Graphics gi (sharp);
-                    gi.setColour (Colours::white);
-                    gi.fillPath (rv, rv.getTransformToScaleToFit (Rectangle<float> (1.f, 1.f, (float) tw - 2.f, (float) th - 2.f), true));
-                }
-                ravenSoft = Image (Image::ARGB, tw, th, true);
-                ImageConvolutionKernel k (5);
-                k.createGaussianBlur (0.9f * px);
-                k.applyToImage (ravenSoft, sharp, sharp.getBounds());
-            }
-            g.drawImageTransformed (ravenSoft, AffineTransform::scale (1.f / px).translated (box.getX(), box.getY()));
+            g.setColour (Colours::white);
+            g.fillPath (rv, rv.getTransformToScaleToFit (box.reduced (1.f), true));
         }
         else g.drawImageTransformed (ravenCrisp, AffineTransform::scale (1.f / px).translated (box.getX(), box.getY()));
         la.removeFromLeft (rw + 6.f * s);
