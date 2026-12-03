@@ -5,7 +5,8 @@ set -euo pipefail
 
 ART="$1"
 OUT="$2"
-VER="2.1.1"
+# version lue dans CMakeLists.txt (plus de numero ecrit en dur)
+VER="$(sed -n 's/.*project(ravenn VERSION \([0-9.]*\)).*/\1/p' "$(dirname "$0")/../../CMakeLists.txt")"
 STAGE="$(mktemp -d)"
 mkdir -p "$OUT" "$STAGE/vst3" "$STAGE/au" "$STAGE/app"
 
