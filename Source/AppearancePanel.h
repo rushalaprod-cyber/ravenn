@@ -82,12 +82,12 @@ private:
     {
         auto r = getLocalBounds().toFloat();
         const float s = r.getWidth() / 1000.f;
-        return r.withSizeKeepingCentre (juce::jmin (r.getWidth() - 40.f, r.getWidth() * 0.86f), juce::jmin (r.getHeight() - 30.f, 520.f * s));
+        return r.withSizeKeepingCentre (juce::jmin (r.getWidth() - 40.f, r.getWidth() * 0.86f), juce::jmin (r.getHeight() - 30.f, 600.f * s));   // 2.8 : une rangee de looks en plus
     }
 
     void close() { if (onClose) onClose(); }
 
-    static juce::String styleName (int st) { return st == 4 ? "venom" : st == 3 ? "ascension" : st == 2 ? "neon" : "titanium"; }
+    static juce::String styleName (int st) { return st == 2 ? "neon" : "venom"; }   // 2.8 : ascension et titanium retires
 
     static juce::Colour accentNow()
     {
@@ -100,7 +100,7 @@ private:
     {
         auto& a = ui::appearance;
         a.knobStyle = style;
-        a.theme = style == 4 ? 7 : style == 3 ? 6 : 0;
+        if (style == 4) { if (a.theme < 7) a.theme = 7; } else a.theme = 0;
         a.accent = accent;
     }
 
@@ -172,13 +172,11 @@ private:
         // ---------- PRESETS (vignettes)
         headers.push_back ({ "presets", y });
         y += 20.f * s;
-        struct L { String name; int style; Colour acc; bool cover; String bg; bool user; int index; };
+        struct L { String name; int style; Colour acc; bool cover; String bg; bool user; int index; int theme = -1; };
         std::vector<L> looks;
-        static const char* vn[] = { "raven", "silver", "blood", "venom", "abyss", "ember", "gold", "ice" };
-        for (int i = 0; i < ui::numVenomThemes; ++i) looks.push_back ({ vn[i], 4, ui::venomAccent (i), false, {}, false, -1 });
-        looks.push_back ({ "ascension", 3, Colour (0xffd8c08a), false, {}, false, -1 });
-        looks.push_back ({ "titanium", 0, Colour (0xff6fb6ff), false, {}, false, -1 });
-        looks.push_back ({ "neon", 2, Colour (0xffff4fa3), true, {}, false, -1 });
+        static const char* vn[] = { "raven", "silver", "blood", "venom", "abyss", "ember", "gold", "ice", "toxic", "carnage", "nebula", "petrol" };
+        for (int i = 0; i < ui::numVenomThemes; ++i) looks.push_back ({ vn[i], 4, ui::venomAccent (i), false, {}, false, -1, 7 + i });
+        looks.push_back ({ "neon", 2, Colour (0xffff4fa3), true, {}, false, -1, 0 });
         for (int i = 0; i < a.looks.size(); ++i)
             looks.push_back ({ a.looks[i].name, a.looks[i].style, a.looks[i].accent, a.looks[i].cover, a.looks[i].bgImage, true, i });
         const int perRow = 12;
@@ -190,7 +188,13 @@ private:
             auto* t = addTile (nextCell());
             t->selected = a.knobStyle == l.style && accentNow() == l.acc && a.cover == l.cover && a.bgImage == l.bg;
             t->draw = [this, l] (Graphics& g, Rectangle<float> r, bool) { drawLook (g, r, l.style, l.acc, l.bg, l.cover, l.name); };
-            t->click = [this, l] { setLook (l.style, l.acc); ui::appearance.cover = l.cover; ui::appearance.bgImage = l.bg; commit(); };
+            t->click = [this, l]
+            {
+                // 2.8 : un look d usine pose aussi son theme (fond teinte des nouveaux looks venom), sans accent force
+                if (l.theme >= 7) { ui::appearance.knobStyle = 4; ui::appearance.theme = l.theme; ui::appearance.accent = juce::Colour(); }
+                else setLook (l.style, l.acc);
+                ui::appearance.cover = l.cover; ui::appearance.bgImage = l.bg; commit();
+            };
             if (l.user)
                 t->rightClick = [this, idx = l.index] { ui::appearance.looks.remove (idx); commit(); };
         }
@@ -230,9 +234,9 @@ private:
         // ---------- STYLE
         headers.push_back ({ "style", y });
         y += 20.f * s;
-        const int styles[] = { 4, 0, 2, 3 };
+        const int styles[] = { 4, 2 };   // 2.8 : venom, neon
         const float bw = 110.f * s, bh = 28.f * s;
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < 2; ++i)
         {
             const int st = styles[i];
             auto* t = addTile (Rectangle<float> (card.getX() + (float) i * (bw + gap), y, bw, bh));

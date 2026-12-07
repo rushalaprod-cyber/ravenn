@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
+#include "LayerCache.h"
 
 namespace ui
 {
@@ -102,11 +103,13 @@ namespace ui
     // ---- 2.2 VENOM : sobre, noir, un accent ; texte en minuscules
     inline bool venom() { return appearance.knobStyle == 4; }
     // presets VENOM : raven (violet profond, defaut), silver, blood, venom, abyss, ember, gold, ice
-    constexpr int numVenomThemes = 8;
+    // 2.8 : + toxic, carnage, nebula, petrol (fond legerement teinte par l accent)
+    constexpr int numVenomThemes = 12;
     inline juce::Colour venomAccent (int i)
     {
         static const juce::uint32 c[numVenomThemes] = { 0xff8163ea, 0xffdcdce4, 0xffd8333c, 0xff86f25a,
-                                                        0xff4a7dff, 0xffff7a3c, 0xffd6b26c, 0xff8fe0ff };
+                                                        0xff4a7dff, 0xffff7a3c, 0xffd6b26c, 0xff8fe0ff,
+                                                        0xffc8ff2e, 0xffff2d55, 0xffc86bff, 0xff2fe0c0 };
         return juce::Colour (c[juce::jlimit (0, numVenomThemes - 1, i)]);
     }
     inline juce::String vt (const juce::String& s) { return lower (s); }
@@ -232,7 +235,7 @@ public:
     void paint (juce::Graphics&) override;
 
 private:
-    void timerCallback() override { repaint(); }
+    void timerCallback() override { if (! proc.uiIdle()) repaint(); }   // 2.8 : rien a redessiner en silence
     RavennProcessor& proc;
 };
 
@@ -254,6 +257,7 @@ private:
     std::vector<float> work, window, dbIn, dbOut;
     float viewTop = 0.f;
     bool inSilent = true, outSilent = true;
+    ui::LayerCache gridCache; int quietTicks = 0;   // 2.8 : grille en cache, pas de repaint en silence
     juce::Image backdrop, coverSrc;   // pas d'Image statique : detruite apres Direct2D = crash a la fermeture
     int dragKind = 0, dragIdx = -1;
     float xOfF (float f) const;
@@ -308,8 +312,10 @@ public:
     void paint (juce::Graphics&) override;
 
 private:
-    void timerCallback() override { repaint(); }
+    void timerCallback() override { if (! proc.uiIdle()) repaint(); }   // 2.8 : rien a redessiner en silence
+    void resized() override { gridCache.invalidate(); }
     RavennProcessor& proc;
+    ui::LayerCache gridCache;
 };
 
 class MeterColumn : public juce::Component, private juce::Timer
@@ -393,7 +399,7 @@ public:
     void drawLiveSpectrum (juce::Graphics& g, juce::Rectangle<float> p);
     std::vector<float> specSmooth;
 private:
-    void timerCallback() override { repaint(); }
+    void timerCallback() override { if (specProc == nullptr || ! specProc->uiIdle()) repaint(); }   // 2.8 : rien a redessiner en silence
     juce::AudioProcessorValueTreeState& st;
     bool bell;
     juce::String a, b, q, gainId;
@@ -403,10 +409,25 @@ private:
 class DeEsserView : public juce::Component, private juce::Timer
 {
 public:
-    explicit DeEsserView (RavennProcessor& p) : proc (p) { startTimerHz (30); }
+    explicit DeEsserView (RavennProcessor& p) : proc (p) { startTimerHz (30); setMouseCursor (juce::MouseCursor::UpDownResizeCursor); }
     void paint (juce::Graphics&) override;
+    // 2.8 (facon Pro-DS) : on regle le seuil en glissant directement sur l affichage
+    void mouseDown (const juce::MouseEvent& e) override { if (auto* pr = thr()) { pr->beginChangeGesture(); setThr (e); } }
+    void mouseDrag (const juce::MouseEvent& e) override { setThr (e); }
+    void mouseUp (const juce::MouseEvent&) override { if (auto* pr = thr()) pr->endChangeGesture(); }
+    void mouseDoubleClick (const juce::MouseEvent&) override
+    { if (auto* pr = thr()) { pr->beginChangeGesture(); pr->setValueNotifyingHost (pr->getDefaultValue()); pr->endChangeGesture(); } }
 private:
-    void timerCallback() override { repaint(); }
+    void timerCallback() override { if (! proc.uiIdle()) repaint(); }   // 2.8 : rien a redessiner en silence
+    juce::RangedAudioParameter* thr() const { return proc.apvts.getParameter ("dsThr"); }
+    void setThr (const juce::MouseEvent& e)
+    {
+        auto* pr = thr(); if (pr == nullptr) return;
+        const auto p = getLocalBounds().toFloat().reduced (4.f);
+        const float db = -60.f * juce::jlimit (0.f, 1.f, (e.position.y - p.getY()) / juce::jmax (1.f, p.getHeight()));
+        pr->setValueNotifyingHost (pr->convertTo0to1 (db));
+        repaint();
+    }
     RavennProcessor& proc;
 };
 
@@ -441,7 +462,7 @@ public:
     explicit ClipWave (RavennProcessor& p) : proc (p) { startTimerHz (40); }
     void paint (juce::Graphics&) override;
 private:
-    void timerCallback() override { if (proc.apvts.getRawParameterValue ("bypass")->load() < 0.5f) repaint(); }
+    void timerCallback() override { if (proc.apvts.getRawParameterValue ("bypass")->load() < 0.5f && ! proc.uiIdle()) repaint(); }
     RavennProcessor& proc;
 };
 
@@ -471,11 +492,13 @@ public:
 private:
     void timerCallback() override;
     RavennProcessor& proc;
-    float needle = 0.f, t = 0.f, startVal = 0.f, lvl = 0.f, lvlSlow = 0.f, pulse = 0.f;
-    struct Drop { float x, y, vy, r; };
-    std::vector<Drop> drops;
-    int fieldW = 0, fieldH = 0;
-    juce::Image field;
+    void resized() override { gridCache.invalidate(); }
+    float needle = 0.f, startVal = 0.f, lastAmt = -1.f;
+    // 2.8 : visuel simplifie : historique de la reduction (~6 s), sobre et lisible
+    static constexpr int histN = 180;
+    std::array<float, histN> hist {};
+    int histPos = 0;
+    ui::LayerCache gridCache;
 };
 
 // Ecran VHS : informations sur le reglage survole
@@ -558,6 +581,76 @@ private:
 //==============================================================================
 // 2.3 : multibande a bandes libres (facon Pro-MB) : grand spectre + bandes deplacables,
 // un seul panneau de reglages pour la bande selectionnee
+// 2.8 : champ de valeur compact (facon Pro-MB) : nom + valeur, glisser haut/bas pour regler
+// (Maj = fin), molette, double-clic = valeur par defaut. Remplace les gros potards.
+class ValueField : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    ValueField (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& name, juce::Colour c, const juce::String& tip)
+        : title (name), colour (c)
+    {
+        getProperties().set ("title", name);   // aide en bas (VHS)
+        param = s.getParameter (id);
+        setTooltip (tip);
+        if (param != nullptr)
+            att = std::make_unique<juce::ParameterAttachment> (*param, [this] (float) { repaint(); }, s.undoManager);
+        if (att) att->sendInitialUpdate();
+        setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        if (param == nullptr) return;
+        auto r = getLocalBounds().toFloat().reduced (1.f);
+        const float v = param->getValue();
+        g.setColour (juce::Colours::black.withAlpha (0.45f));
+        g.fillRoundedRectangle (r, 3.f);
+        g.setColour (colour.withAlpha (0.22f));
+        g.fillRoundedRectangle (r.withWidth (juce::jmax (2.f, r.getWidth() * v)), 3.f);
+        g.setColour (colour.withAlpha (hover || dragging ? 0.9f : 0.4f));
+        g.drawRoundedRectangle (r, 3.f, 1.f);
+        auto t = r.reduced (6.f, 0.f);
+        g.setFont (juce::Font (juce::FontOptions (juce::jmin (11.f, r.getHeight() * 0.5f), juce::Font::bold)));
+        g.setColour (juce::Colours::white.withAlpha (0.55f));
+        g.drawText (title.toUpperCase(), t, juce::Justification::centredLeft);
+        g.setColour (juce::Colours::white.withAlpha (0.95f));
+        g.drawText (param->getCurrentValueAsText(), t, juce::Justification::centredRight);
+    }
+    void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (att == nullptr) return;
+        dragging = true; start = param->getValue(); lastY = e.position.y;
+        att->beginGesture();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (att == nullptr) return;
+        const float sens = e.mods.isShiftDown() || e.mods.isCtrlDown() ? 0.0008f : 0.005f;
+        start = juce::jlimit (0.f, 1.f, start + (lastY - e.position.y) * sens);
+        lastY = e.position.y;
+        att->setValueAsPartOfGesture (param->convertFrom0to1 (start));
+    }
+    void mouseUp (const juce::MouseEvent&) override { if (att) att->endGesture(); dragging = false; repaint(); }
+    void mouseDoubleClick (const juce::MouseEvent&) override
+    {
+        if (att) att->setValueAsCompleteGesture (param->convertFrom0to1 (param->getDefaultValue()));
+    }
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        if (att == nullptr) return;
+        const float step = (e.mods.isShiftDown() ? 0.002f : 0.02f) * (w.deltaY > 0 ? 1.f : -1.f);
+        att->setValueAsCompleteGesture (param->convertFrom0to1 (juce::jlimit (0.f, 1.f, param->getValue() + step)));
+    }
+private:
+    juce::RangedAudioParameter* param = nullptr;
+    std::unique_ptr<juce::ParameterAttachment> att;
+    juce::String title;
+    juce::Colour colour;
+    float start = 0.f, lastY = 0.f;
+    bool hover = false, dragging = false;
+};
+
 class ProMbView : public juce::Component, private juce::Timer
 {
 public:
@@ -592,16 +685,17 @@ private:
     juce::Rectangle<int> panel;
     int selected = 0, dragging = -1, hover = -1;
     std::array<float, 8> grDisp {};
+    ui::LayerCache gridCache; int quietTicks = 0; double lastParamHash = 0;   // 2.8
     juce::dsp::FFT fft { 12 };
     std::vector<float> fftBuf, window, specDb;
-    juce::OwnedArray<NeonKnob> knobs;
+    juce::OwnedArray<ValueField> knobs;   // 2.8 : champs compacts au lieu de potards
     std::unique_ptr<Segmented> mode, stereoSeg;
     juce::OwnedArray<Pill> pills;
     bool dragThr = false, dragFreqOnly = false;
     int hoverHandle = -1;
     juce::TextButton removeBtn, bypassBtn;
     Pill onPill, autoPill;
-    NeonKnob mixKnob;
+    ValueField mixKnob;
 };
 
 //==============================================================================
@@ -634,7 +728,7 @@ private:
     float value() const;
     RavennProcessor& proc;
     juce::ParameterAttachment att;
-    float val = 0.5f, dragStart = 0.f, level = 0.f, t = 0.f, flash = 0.f, pxScale = 1.f;
+    float val = 0.5f, dragStart = 0.f, level = 0.f, t = 0.f, flash = 0.f, pxScale = 1.f, idleVal = -1.f;   // 2.8 : idleVal = valeur deja dessinee en silence
     bool dragging = false;
     std::vector<float> sdfLo, colLo;     // calcul basse resolution (distance, couleur)
     std::vector<float> noise;            // 128 x 128, periodique
@@ -693,15 +787,14 @@ private:
     RavennProcessor& proc;
     RavennLookAndFeel lnf;
 
-    NeonKnob mouth, mask, depth, analog, in, clip, out, tilt, lowShelf, air, width, monoFreq, mix,
-             ott, ottTime, punch, ottXLo, ottXHi, ottLow, ottMid, ottHigh,
-             limGain, limCeil, limLook, limAttack, limRelease, limLinkT, limLinkR, limSoft,
-             satXLo, satXHi, satMix, satDrive1, satDrive2, satDrive3,
-             charAmt, charWow, charNoise, airMid, airHigh, voice, voiceFreq,
-             depth3d, space, spaceSize, scDepth, refMatch,
-             fatten, fatColor, imgLow, imgMid, imgHigh, stabilize, voiceFocus,
-             lowCut, highCut, clipKnee, spaceLow, depth3dFreq, dsFreq, dsThr, dsRange, specRes, specSpeed,
-             clipXLo, clipXHi, dsFreqHi, voiceQ, depth3dHi, depth3dQ, glueThr, glueMakeup, glueMix;
+    NeonKnob mouth, mask, depth, analog, in, clip, out, tilt, lowShelf, air,
+             width, monoFreq, mix, ott, ottTime, punch, ottXLo, ottXHi, ottLow, ottMid,
+             ottHigh, satXLo, satXHi, satMix, satDrive1, satDrive2, satDrive3, charAmt, charWow, charNoise,
+             airMid, airHigh, voice, voiceFreq, depth3d, space, spaceSize, scDepth, refMatch, fatten,
+             fatColor, imgLow, imgMid, imgHigh, stabilize, voiceFocus, lowCut, highCut, clipKnee, spaceLow,
+             depth3dFreq, specRes, specSpeed, clipXLo, clipXHi, voiceQ, depth3dHi, depth3dQ, glueThr, glueMakeup;
+    // 2.8 : de-esser, limiteur, glue : champs compacts facon FabFilter (pas de potards)
+    ValueField dsFreq, dsFreqHi, dsThr, dsRange, limGain, limCeil, limLook, limAttack, limRelease, limLinkT, limLinkR, limSoft, glueMix;
     Segmented maskBand, clipShape, clipBand, eqPos, os, dither;
     Pill link, monoBass, delta, autoGain, noLatency, bypass, body, limOn, limTP, limUnity, clipMS, dsListen, specCut, dsAuto, glueOn;
     Segmented glueRatio, glueAtt, glueRel, glueHpf;
@@ -737,6 +830,8 @@ private:
     NeonKnob imgX1, imgX2, kick;
     Segmented satSlope, clipSlope, imgSlope;
     Pill glueAuto, dsOn;
+    ValueField dsLook, dsLink;          // 2.8 : de-esser facon Pro-DS
+    ChoiceBox dsMode, dsBand;
     juce::TextButton autoInBtn, dsLearnBtn, voiceResetBtn, voiceSaveBtn;
     ClipWave clipWave;
     MaskMeter maskMeter;
@@ -825,7 +920,7 @@ private:
     Pill linkPill;                        // 2.4b : INTENSITY en macro
     ProMbView pmbView;
     Segmented limCharSeg;                // 2.3b : caractere de l auto limit
-    NeonKnob glueAmtK;                   // 2.4b : quantite de glue (page GLUE)
+    ValueField glueAmtK;                   // 2.4b : quantite de glue (page GLUE)
     juce::TextButton autoLimitBtn;
     static constexpr int homePage = 9;
 

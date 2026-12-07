@@ -149,7 +149,8 @@ void FineSlider::mouseDown (const juce::MouseEvent& e)
 namespace ui
 {
     juce::StringArray themeNames() { return { "NOCTURNE", "MIDNIGHT", "CARBON", "EMBER", "MATRIX", "ROSE", "ASCENSION",
-                                              "raven", "silver", "blood", "venom", "abyss", "ember", "gold", "ice" }; }
+                                              "raven", "silver", "blood", "venom", "abyss", "ember", "gold", "ice",
+                                              "toxic", "carnage", "nebula", "petrol" }; }
 
     void applyTheme()
     {
@@ -159,6 +160,11 @@ namespace ui
         {
             const Colour a = appearance.accent.isTransparent() ? venomAccent (appearance.theme - 7) : appearance.accent;
             bg = Colour (0xff000000); panel = Colour (0xff0b0b0d); edge = Colour (0xff232328); track = Colour (0xff1c1c22);
+            if (appearance.theme - 7 >= 8)
+            {   // 2.8 : nouveaux looks : la matiere noire prend un reflet de l accent (fond, panneaux, bords)
+                bg = bg.interpolatedWith (a, 0.025f); panel = panel.interpolatedWith (a, 0.05f);
+                edge = edge.interpolatedWith (a, 0.18f); track = track.interpolatedWith (a, 0.08f);
+            }
             text = Colour (0xffecebef); dim = Colour (0xff8a8a94);
             // roles gardes distincts (ecart invisible) : sinon, en repassant a un style classique,
             // les boutons ne retrouvaient plus leur couleur (tout devenait pareil)
@@ -221,6 +227,9 @@ namespace ui
                                         juce::Colour ((juce::uint32) l->getStringAttribute ("accent", "0").getHexValue64()),
                                         l->getBoolAttribute ("cover"), l->getStringAttribute ("bg") });
             if (appearance.knobStyle == 1) appearance.knobStyle = 2;   // 2.6 : MINIMAL fusionne avec NEON (quasi identiques)
+            // 2.8 : ASCENSION et TITANIUM sont retires : on passe sur VENOM (corbeau)
+            if (appearance.knobStyle == 0 || appearance.knobStyle == 3) { appearance.knobStyle = 4; appearance.theme = 7; appearance.accent = juce::Colour(); }
+            for (auto& l : appearance.looks) if (l.style == 0 || l.style == 3) l.style = 4;
             if (x->getIntAttribute ("ver", 0) < 3)   // design 2.2 VENOM : on bascule une fois dessus (theme corbeau)
             {
                 appearance.knobStyle = 4; appearance.theme = 7; appearance.accent = juce::Colour(); appearance.cover = false;

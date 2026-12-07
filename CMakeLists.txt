@@ -6,7 +6,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
 endif()
 
-project(ravenn VERSION 2.7.0)
+project(ravenn VERSION 2.8.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -96,7 +96,7 @@ if(RAVENN_TESTS)
     juce_add_console_app(ravennTest PRODUCT_NAME "ravennTest")
     target_sources(ravennTest PRIVATE Tests/DspTest.cpp ${RAVENN_SOURCES})
     target_compile_definitions(ravennTest PRIVATE
-        JucePlugin_Name="ravenn" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+        JucePlugin_Name="ravenn" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 RAVENN_PROFILE=1)
     if(MSVC)
         target_compile_options(ravennTest PRIVATE /utf-8)
         # main() garde beaucoup de processeurs sur la pile : 1 Mo par defaut ne suffit plus

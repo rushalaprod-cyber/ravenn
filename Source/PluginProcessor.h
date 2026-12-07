@@ -53,6 +53,8 @@ public:
     std::atomic<float> limGrAcc { 0.f };      // reduction du limiteur (dB, <= 0)
     std::atomic<float> inPeakAcc { 0.f };
     std::atomic<float> outPeakAcc { 0.f };
+    std::atomic<float> quietMs { 0.f };   // 2.8 : duree du silence en sortie (les visuels s arretent de se redessiner)
+    bool uiIdle() const noexcept { return quietMs.load (std::memory_order_relaxed) > 700.f; }
     std::atomic<float> orbPeakAcc { 0.f };    // lu (et remis a 0) par l'orbe de l'accueil
     std::atomic<float> cpuLoad { 0.f };       // 2.4b : 0..1 (part du temps du bloc)
     std::array<std::atomic<float>, 8> pmbGrAcc {};   // 2.3 : reduction par bande libre (dB, <= 0)
@@ -203,7 +205,7 @@ private:
                            *specCut {}, *mbAuto {}, *dsAuto {},
                            *clipXLo {}, *clipXHi {}, *dsFreqHi {}, *voiceQ {}, *depth3dHi {}, *depth3dQ {},
                            *glueOn {}, *glueThr {}, *glueRatio {}, *glueAtt {}, *glueRel {}, *glueMakeup {}, *glueMix {}, *glueHpf {},
-                           *glueAuto {}, *kick {}, *clipMSAmt {}, *postClip {}, *safeGain {}, *liquidOn {}, *liquid {}, *charType2 {}, *charAmt2 {}, *charType3 {}, *charAmt3 {}, *widthMode {}, *punchMode {}, *dsOn {}, *imgX1 {}, *imgX2 {}, *mbSlope {}, *satSlope {}, *clipSlope {}, *imgSlope {}, *intensity {}, *glueAmt {}, *intensityLink {};
+                           *glueAuto {}, *kick {}, *clipMSAmt {}, *postClip {}, *safeGain {}, *liquidOn {}, *liquid {}, *charType2 {}, *charAmt2 {}, *charType3 {}, *charAmt3 {}, *widthMode {}, *punchMode {}, *dsOn {}, *dsMode {}, *dsBand {}, *dsLook {}, *dsLink {}, *imgX1 {}, *imgX2 {}, *mbSlope {}, *satSlope {}, *clipSlope {}, *imgSlope {}, *intensity {}, *glueAmt {}, *intensityLink {};
     } p;
     gdsp::MaskOpen maskOpen;
     gdsp::KickPresence kickFx;

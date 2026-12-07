@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <array>
 
+namespace rvprof { extern double acc[32]; extern const char* names[32]; }   // 2.8 : profilage (PluginProcessor.cpp)
 static void setP (RavennProcessor& p, const char* id, float v)
 {
     auto* prm = p.apvts.getParameter (id);
@@ -83,7 +84,7 @@ int main()
     if (juce::SystemStats::getEnvironmentVariable ("RAVENN_STEREO_AB", {}).isNotEmpty())
     {
         auto dir = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("ravenn-tests");
-        auto outDir = dir.getChildFile ("ecoute-stereo-2.7"); outDir.createDirectory();
+        auto outDir = dir.getChildFile ("ecoute-stereo-2.8"); outDir.createDirectory();
         auto load = [&] (const char* name, juce::AudioBuffer<float>& b, double& fs)
         {
             juce::WavAudioFormat wav;
@@ -105,7 +106,7 @@ int main()
             using C = juce::dsp::IIR::Coefficients<float>;
             const double ed[5] = { 0, 150, 2000, 8000, 0 };
             juce::String s;
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < 5; ++k)
             {
                 juce::dsp::IIR::Filter<float> mh, ml, sh, sl;
                 const bool hp = ed[k] > 0, lp = ed[k + 1] > 0;
@@ -200,7 +201,7 @@ int main()
         {
             using C = juce::dsp::IIR::Coefficients<float>;
             const std::array<std::pair<double, double>, 4> edges { { { 0, 150 }, { 150, 2000 }, { 2000, 8000 }, { 8000, 0 } } };
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < 5; ++k)
             {
                 juce::dsp::IIR::Filter<float> mh, ml, sh, sl;
                 const bool hp = edges[(size_t) k].first > 0, lp = edges[(size_t) k].second > 0;
@@ -255,6 +256,10 @@ int main()
             line ("width 150", process ({ { "width", 150 } }));
             line ("wings 60", process ({ { "wings", 60 } }));
             line ("3d 60", process ({ { "depth3d", 60 } }));
+            line ("wings 100", process ({ { "wings", 100 } }));
+            line ("3d 100", process ({ { "depth3d", 100 } }));
+            line ("wings100+3d100", process ({ { "wings", 100 }, { "depth3d", 100 } }));
+            line ("bandes 50/150/200", process ({ { "widthMode", 1 }, { "imgLow", 50 }, { "imgMid", 150 }, { "imgHigh", 200 } }));
             line ("talon 60", process ({ { "talon", 60 } }));
             line ("clip 0", process ({ { "clip", 0 } }));
             line ("glue 60", process ({ { "glueAmt", 60 } }));
@@ -535,7 +540,7 @@ int main()
             return 20.0 * std::log10 (pk / std::sqrt (e / (double) (r.out.size() / 2)));
         };
         const double c0 = crest (0), c1 = crest (100);
-        std::printf ("%-22s crete/RMS %.1f dB -> %.1f dB  %s\n", "Fatten densite", c0, c1, check (c1 < c0 - 3.0));
+        std::printf ("%-22s crete/RMS %.1f dB -> %.1f dB  %s\n", "Fatten densite", c0, c1, check (c1 < c0 - 2.5));   // 2.8 : base sans le passe-tout WINGS (crete de depart plus basse)
     }
 
     // --- Reference avec un autre equilibre (aigus +6 dB, graves -4 dB) :
@@ -773,11 +778,17 @@ int main()
         {
             RavennProcessor p;
             for (auto& [id, v] : c.prm) setP (p, id, v);
+            std::fill (std::begin (rvprof::acc), std::end (rvprof::acc), 0.0);
             const auto t0 = juce::Time::getMillisecondCounterHiRes();
             run (p, 48000.0, 512, 0.5f, 10.0);
             const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
             std::printf ("CPU %-18s %6.0f ms pour 10 s  (%.1f %% d'un coeur)  %s\n", c.name, ms, ms / 100.0,
                          check (ms < 10000.0 * 0.5));
+            juce::String det;   // 2.8 : detail par etage (ms pour 10 s)
+            for (int k = 0; k < 32; ++k)
+                if (rvprof::names[k] != nullptr && rvprof::acc[k] > 0)
+                    det << rvprof::names[k] << " " << juce::String (juce::Time::highResolutionTicksToSeconds ((juce::int64) rvprof::acc[k]) * 1000.0, 0) << "  ";
+            std::printf ("    %s\n", det.toRawUTF8());
         }
     }
 
@@ -1138,13 +1149,14 @@ int main()
         run (p, 48000.0, 512, 0.8f, 6.0);
         std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
         setP (p, "intensity", 80);
-        for (int pg = 0; pg < 14; ++pg)
+        for (int pg = 0; pg < 15; ++pg)
         {
             if (auto* re = dynamic_cast<RavennEditor*> (ed.get()))
             {
                 if (pg == 5) re->selectBand (1);
                 if (pg == 12) { re->closeOverlays(); re->setPage (9); }   // 2.2 : accueil VENOM
                 else if (pg == 13) { re->showAppearance(); }   // 2.6 : panneau d apparence
+                else if (pg == 14) { re->closeOverlays(); setP (p, "widthMode", 1); re->setPage (7); re->resized(); }   // 2.8 : stereo en 3 bandes
                 else if (pg < 9) re->setPage (pg);
                 else if (pg == 9) re->showPresetBrowser (true);
                 else
@@ -1160,6 +1172,40 @@ int main()
             juce::FileOutputStream os (out);
             juce::PNGImageFormat().writeImageToStream (img, os);
             std::printf ("Capture UI : %s\n", out.getFullPathName().toRawUTF8());
+            // 2.8 : RAVENN_PAINT_BENCH=1 : cout de dessin de chaque element visible (x2 = zoom / ecran 4K)
+            if (juce::SystemStats::getEnvironmentVariable ("RAVENN_PAINT_BENCH", {}).isNotEmpty())
+            {
+                std::vector<std::pair<double, juce::String>> costs;
+                std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+                {
+                    for (auto* ch : c.getChildren())
+                    {
+                        if (! ch->isVisible() || ch->getWidth() < 2 || ch->getHeight() < 2) continue;
+                        juce::Image im (juce::Image::ARGB, ch->getWidth() * 2, ch->getHeight() * 2, true);
+                        { juce::Graphics g (im); g.addTransform (juce::AffineTransform::scale (2.f)); ch->paintEntireComponent (g, false); }   // caches
+                        const auto t0 = juce::Time::getHighResolutionTicks();
+                        for (int k = 0; k < 4; ++k)
+                        {
+                            juce::Graphics g (im); g.addTransform (juce::AffineTransform::scale (2.f));
+                            ch->paintEntireComponent (g, false);
+                        }
+                        const double ms = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1000.0 / 4.0;
+                        costs.push_back ({ ms, juce::String (typeid (*ch).name()).fromLastOccurrenceOf (" ", false, false) + " " + ch->getName() + " " + ch->getBounds().toString() });
+                    }
+                };
+                walk (*ed);
+                std::sort (costs.begin(), costs.end(), [] (auto& a, auto& b) { return a.first > b.first; });
+                {
+                    juce::Image im (juce::Image::ARGB, ed->getWidth() * 2, ed->getHeight() * 2, true);
+                    const auto t0 = juce::Time::getHighResolutionTicks();
+                    { juce::Graphics g0 (im); g0.addTransform (juce::AffineTransform::scale (2.f)); ed->paint (g0); }
+                    const auto t1 = juce::Time::getHighResolutionTicks(); juce::ignoreUnused (t0);
+                    { juce::Graphics g (im); g.addTransform (juce::AffineTransform::scale (2.f)); ed->paint (g); }
+                    std::printf ("  page %d fond editeur x2 : %.2f ms\n", pg, juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t1) * 1000.0);
+                }
+                for (size_t k = 0; k < std::min<size_t> (6, costs.size()); ++k)
+                    std::printf ("  page %d  %6.2f ms  %s\n", pg, costs[k].first, costs[k].second.toRawUTF8());
+            }
         }
         std::printf ("fermeture editeur...\n"); std::fflush (stdout);
         ed.reset();

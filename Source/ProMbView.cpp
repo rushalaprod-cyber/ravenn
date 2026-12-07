@@ -116,7 +116,7 @@ void ProMbView::rebuild()
     knobs.clear(); pills.clear(); mode.reset(); stereoSeg.reset();
     for (int i = 0; i < 9; ++i)
     {
-        auto* k = knobs.add (new NeonKnob (proc.apvts, juce::String (knobIds[i]) + juce::String (selected + 1), knobNames[i], bandColour (selected),
+        auto* k = knobs.add (new ValueField (proc.apvts, juce::String (knobIds[i]) + juce::String (selected + 1), knobNames[i], bandColour (selected),
                                            tr ("Réglage de la bande sélectionnée.")));
         addAndMakeVisible (k);
     }
@@ -165,11 +165,19 @@ void ProMbView::resized()
         auto row2 = right.removeFromTop (px (28));
         if (learnBtn != nullptr) learnBtn->setBounds (row2.removeFromLeft (row2.getWidth() * 2 / 3).reduced (px (2), 0));
         if (resetBtn != nullptr) resetBtn->setBounds (row2.reduced (px (2), 0));
-        mixKnob.setBounds (right.withSizeKeepingCentre (px (90), right.getHeight()));
+        right.removeFromTop (px (6));
+        mixKnob.setBounds (right.removeFromTop (px (28)).reduced (px (2), 0));
     }
     a.removeFromLeft (px (8)); a.removeFromRight (px (8));
-    const int kw = a.getWidth() / juce::jmax (1, knobs.size());
-    for (auto* k : knobs) k->setBounds (a.removeFromLeft (kw).reduced (px (2), 0));
+    // 2.8 : grille 3 x 3 de champs compacts (facon Pro-MB)
+    {
+        const int cols = 3, rows = (knobs.size() + cols - 1) / cols;
+        const int fh = juce::jmin (px (30), a.getHeight() / juce::jmax (1, rows));
+        auto grid = a.withSizeKeepingCentre (a.getWidth(), fh * rows);
+        const int fw = grid.getWidth() / cols;
+        for (int i = 0; i < knobs.size(); ++i)
+            knobs[i]->setBounds (juce::Rectangle<int> (grid.getX() + (i % cols) * fw, grid.getY() + (i / cols) * fh, fw, fh).reduced (px (3), px (2)));
+    }
 }
 
 void ProMbView::timerCallback()
@@ -204,6 +212,19 @@ void ProMbView::timerCallback()
         const float db = juce::Decibels::gainToDecibels (m / (float) N * 4.f, -120.f);
         specDb[(size_t) i] += 0.3f * (db - specDb[(size_t) i]);
     }
+    // 2.8 : en silence (spectre au plancher, aucune reduction), on ne redessine plus rien
+    bool quiet = true;
+    for (float v : specDb) if (v > specMin + 1.f) { quiet = false; break; }
+    for (float v : grDisp) if (std::abs (v) > 0.05f) { quiet = false; break; }
+    {   // un reglage qui bouge (automation, potard) redessine quand meme
+        double h = proc.apvts.getRawParameterValue ("mbOn")->load();
+        for (int b = 0; b < pmb::maxBands; ++b)
+            for (auto* id : { "pmbOn", "pmbFreq", "pmbWidth", "pmbThr", "pmbRange", "pmbByp", "pmbStereo", "pmbMode" })
+                h = h * 1.0001 + get (id, b);
+        if (h != lastParamHash) { lastParamHash = h; quiet = false; }
+    }
+    quietTicks = quiet ? quietTicks + 1 : 0;
+    if (quietTicks > 3) return;
     repaint (graph.toNearestInt().expanded (4));
 }
 
@@ -211,6 +232,9 @@ void ProMbView::paint (juce::Graphics& g)
 {
     using namespace juce;
     const float s = (float) getWidth() / 976.f;
+    // 2.8 : fond + grille dessines une fois dans une image (a la resolution de l ecran), recopiee a chaque image
+    gridCache.paint (g, graph.expanded (40.f * s, 8.f * s).getSmallestIntegerContainer().getIntersection (getLocalBounds()), 0, [&] (Graphics& g)
+    {
     // fond du graphe
     g.setColour (Colour (0xff060607));
     g.fillRoundedRectangle (graph.expanded (6.f * s), 8.f * s);
@@ -236,6 +260,7 @@ void ProMbView::paint (juce::Graphics& g)
     }
     g.setColour (Colour (0xff1d1d23));
     g.drawHorizontalLine (roundToInt (yGain (0.f)), graph.getX(), graph.getRight());
+    });
 
     // spectre
     {
@@ -288,7 +313,9 @@ void ProMbView::paint (juce::Graphics& g)
         // reponse de la bande (gain dynamique)
         Path pr; Path fl;
         bool started = false;
-        for (float x = graph.getX(); x <= graph.getRight(); x += 2.f)   // 2.4b : toute la largeur (la courbe revient bien a 0)
+        // 2.8 : seulement la zone ou la bande agit (+/- 1,5 x sa largeur), pas toute la largeur
+        const float cx0 = jmax (graph.getX(), xOf (f0 / std::pow (2.f, w * 1.6f))), cx1 = jmin (graph.getRight(), xOf (f0 * std::pow (2.f, w * 1.6f)));
+        for (float x = cx0; x <= cx1; x += 2.f)
         {
             const float y = yGain (bandResponseDb (b, fOf (x)));
             if (! started) { pr.startNewSubPath (x, y); fl.startNewSubPath (x, yGain (0.f)); fl.lineTo (x, y); started = true; }

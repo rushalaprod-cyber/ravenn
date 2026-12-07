@@ -1079,6 +1079,12 @@ struct DynEQ
 struct DeEsser
 {
     std::array<LR4, 2> lp, hp, bandLP, bandHP, apL, apH;
+    // 2.8 (facon Pro-DS) : detection sur le signal NON retarde, traitement sur le signal retarde (lookahead)
+    std::array<LR4, 2> dHP, dLP;
+    std::array<std::vector<double>, 2> dly;
+    int dlyPos = 0, look = 0;
+    bool singleVocal = false, wide = false;
+    double link = 1.0, envC[2] {}, envF[2] {}, gC[2] { 1, 1 }, rCv = 0;
     static constexpr int nDet = 5;
     std::array<Biquad, nDet> det;
     std::array<double, nDet> dEnv {}, dSlow {}, dScore {};
@@ -1093,6 +1099,8 @@ struct DeEsser
         rC = 1.0 - std::exp (-1.0 / (0.06 * fs));
         gS = 1.0 - std::exp (-1.0 / (0.0008 * fs));
         sC = 1.0 - std::exp (-1.0 / (1.5 * fs));
+        rCv = 1.0 - std::exp (-1.0 / (0.035 * fs));   // Single Vocal : relachement plus court
+        for (auto& d : dly) d.assign ((size_t) (0.016 * fs) + 2, 0.0);
         static constexpr double dc[nDet] = { 4500, 5600, 6800, 8200, 10000 };
         for (int k = 0; k < nDet; ++k)
         {
@@ -1108,6 +1116,14 @@ struct DeEsser
         for (auto& d : det) d.reset();
         dEnv.fill (0); dSlow.fill (0); dScore.fill (0);
         env = 0; g = 1; slow = 0;
+        for (auto& d : dly) std::fill (d.begin(), d.end(), 0.0);
+        dlyPos = 0; envC[0] = envC[1] = envF[0] = envF[1] = 0; gC[0] = gC[1] = 1;
+    }
+    // lookahead en echantillons (0 .. 15 ms), mode, bande large / partagee, lien stereo 0..1
+    void setStyle (int lookSamples, bool vocal, bool wideBand, double linkAmt) noexcept
+    {
+        look = juce::jlimit (0, dly[0].empty() ? 0 : (int) dly[0].size() - 2, lookSamples);
+        singleVocal = vocal; wide = wideBand; link = juce::jlimit (0.0, 1.0, linkAmt);
     }
     void setHi (double f) noexcept
     {
@@ -1116,6 +1132,7 @@ struct DeEsser
         hiF = f;
         for (auto& x : bandLP) x.setLowpass (fs, f);
         for (auto& x : bandHP) x.setHighpass (fs, f);
+        for (auto& x : dLP) x.setLowpass (fs, f);
         for (auto& x : apL) x.setLowpass (fs, f);
         for (auto& x : apH) x.setHighpass (fs, f);
     }
@@ -1125,26 +1142,25 @@ struct DeEsser
         f = freq;
         for (auto& x : lp) x.setLowpass (fs, f);
         for (auto& x : hp) x.setHighpass (fs, f);
+        for (auto& x : dHP) x.setHighpass (fs, f);
     }
     // autoMode : le seuil suit tout seul le niveau moyen des aigus (+4 dB) : seules
     // les sifflantes qui depassent nettement leur niveau habituel sont reduites
     inline void process (double* x, int nch, double thrDb, double rangeDb, bool listen, bool autoMode = false) noexcept
     {
-        // bande traitee : de FREQ a FREQ HI (au-dessus de FREQ HI : intact)
         const bool useHi = hiF < fs * 0.44;
-        double lo[2] {}, hi[2] {}, top[2] {}, det = 0;
+        // 1) DETECTION sur le signal present (le lookahead voit la sifflante avant qu elle arrive)
+        double dAbs[2] {}, det = 0;
         for (int c = 0; c < nch; ++c)
         {
             const auto C = (size_t) c;
-            lo[c] = lp[C].process (x[c]);
-            hi[c] = hp[C].process (x[c]);
-            if (useHi)
-            {
-                top[c] = bandHP[C].process (hi[c]);
-                hi[c] = bandLP[C].process (hi[c]);
-                lo[c] = apL[C].process (lo[c]) + apH[C].process (lo[c]);
-            }
-            det = std::max (det, std::abs (hi[c]));
+            double d = dHP[C].process (x[c]);
+            if (useHi) d = dLP[C].process (d);
+            dAbs[c] = std::abs (d);
+            det = std::max (det, dAbs[c]);
+            // niveau large bande (Single Vocal : la sifflante se juge par rapport a la voix)
+            const double ax = std::abs (x[c]);
+            envF[c] += (ax > envF[c] ? aC : rC) * (ax - envF[c]);
         }
         // auto : repere la zone la plus "pointue" (sifflante) parmi 4,5 - 10 kHz
         if (autoMode)
@@ -1171,16 +1187,49 @@ struct DeEsser
                 autoFreq += 0.05 * (target - autoFreq);
             }
         }
-        env += (det > env ? aC : rC) * (det - env);
+        const double rel = singleVocal ? rCv : rC;
+        env += (det > env ? aC : rel) * (det - env);
         slow += sC * (det - slow);
         const double L = 20.0 * std::log10 (env + 1e-9);
         if (autoMode) { thrDb = 20.0 * std::log10 (slow + 1e-9) + 4.0; autoThr = thrDb; }
         detDb = L;
-        const double grDb = -std::min (rangeDb, std::max (0.0, (L - thrDb) * 0.75));
-        g += gS * (std::pow (10.0, grDb / 20.0) - g);
-        lastGrDb = grDb;
+        // 2) GAIN par canal (lien stereo : 1 = meme reduction sur les deux canaux)
+        double grMin = 0;
         for (int c = 0; c < nch; ++c)
-            x[c] = listen ? hi[c] * (1.0 - g) : lo[c] + top[c] + hi[c] * g;
+        {
+            envC[c] += (dAbs[c] > envC[c] ? aC : rel) * (dAbs[c] - envC[c]);
+            const double e = link * env + (1.0 - link) * envC[c];
+            double Lc = 20.0 * std::log10 (e + 1e-9);
+            if (singleVocal)
+            {   // Single Vocal : on ne reduit que si la bande sifflante domine la voix (pas sur les voyelles fortes)
+                const double Lf = 20.0 * std::log10 (envF[c] + 1e-9);
+                Lc += juce::jmin (0.0, (Lc - Lf) + 9.0);
+            }
+            const double grDb = -std::min (rangeDb, std::max (0.0, (Lc - thrDb) * (singleVocal ? 0.9 : 0.75)));
+            gC[c] += gS * (std::pow (10.0, grDb / 20.0) - gC[c]);
+            grMin = std::min (grMin, grDb);
+        }
+        lastGrDb = grMin;
+        g = nch > 1 ? std::min (gC[0], gC[1]) : gC[0];
+        // 3) TRAITEMENT du signal retarde (lookahead)
+        int rp = dlyPos - look; if (rp < 0) rp += (int) dly[0].size();
+        for (int c = 0; c < nch; ++c)
+        {
+            const auto C = (size_t) c;
+            dly[C][(size_t) dlyPos] = x[c];
+            const double xd = dly[C][(size_t) rp];
+            double lo = lp[C].process (xd), hi = hp[C].process (xd), top = 0;
+            if (useHi)
+            {
+                top = bandHP[C].process (hi);
+                hi = bandLP[C].process (hi);
+                lo = apL[C].process (lo) + apH[C].process (lo);
+            }
+            if (listen) x[c] = hi;                                  // ecoute : la bande de detection seule
+            else if (wide) x[c] = (lo + top + hi) * gC[c];          // WIDE BAND : tout le signal baisse
+            else x[c] = lo + top + hi * gC[c];                      // SPLIT BAND : seule la bande sifflante baisse
+        }
+        if (++dlyPos >= (int) dly[0].size()) dlyPos = 0;
     }
 };
 

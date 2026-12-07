@@ -28,7 +28,12 @@ struct StereoSpace
 
     juce::dsp::FFT fft { order };
     std::vector<float> win, inM, inS, accS, outQ, fM, fS;
-    std::vector<double> dM, curveW, curveA;       // retard du Mid ; courbes WIDTH / 3D par bande
+    std::vector<double> dM, dS, curveW, curveA;   // retards Mid / Side ; courbes WIDTH / 3D par bande
+    std::vector<double> cP, cA;                   // 2.8 : sommes cumulees (lissage en O(K))
+    bool active = false; int warm = 0;            // 2.8 : au repos (WIDTH = 3D = 0) aucune FFT
+    // 2.8 : largeur PAR BANDES (3 bandes, 0..2, 1 = neutre ; < 1 resserre, > 1 elargit), facon Vitamin
+    std::vector<double> bandMul;
+    double bw[3] { 1, 1, 1 }, bx1 = 200, bx2 = 4000, bKey = -1;
     std::vector<double> pm, ps, gP, gA, tmpP, tmpA;
     std::vector<std::complex<double>> cms;
     std::vector<int> lo, hi;                      // lissage en frequence (~1/6 octave)
@@ -44,17 +49,19 @@ struct StereoSpace
             win[(size_t) i] = std::sqrt (0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) N));
         inM.assign ((size_t) N, 0.f); inS.assign ((size_t) N, 0.f); accS.assign ((size_t) N, 0.f);
         outQ.assign ((size_t) H, 0.f); fM.assign ((size_t) (2 * N), 0.f); fS.assign ((size_t) (2 * N), 0.f);
-        dM.assign ((size_t) N, 0.0);
+        dM.assign ((size_t) N, 0.0); dS.assign ((size_t) N, 0.0);
+        cP.assign ((size_t) K + 1, 0.0); cA.assign ((size_t) K + 1, 0.0);
         pm.assign ((size_t) K, 0.0); ps.assign ((size_t) K, 0.0); cms.assign ((size_t) K, {});
         gP.assign ((size_t) K, 1.0); gA.assign ((size_t) K, 1.0); tmpP.assign ((size_t) K, 1.0); tmpA.assign ((size_t) K, 1.0);
         curveW.assign ((size_t) K, 0.0); curveA.assign ((size_t) K, 0.0);
         lo.assign ((size_t) K, 0); hi.assign ((size_t) K, 0);
+        bandMul.assign ((size_t) K, 1.0); bKey = -1;
         const double sixth = std::pow (2.0, 1.0 / 12.0);
         for (int k = 0; k < K; ++k)
         {
             const double f = juce::jmax (1.0, (double) k * fs / (double) N);
-            // bas protege : 0 sous 120 Hz, plein a partir de 300 Hz (rampe log)
-            const double bass = juce::jlimit (0.0, 1.0, std::log2 (f / 120.0) / std::log2 (300.0 / 120.0));
+            // bas protege : 0 sous 100 Hz, plein a partir de 220 Hz (rampe log)
+            const double bass = juce::jlimit (0.0, 1.0, std::log2 (f / 100.0) / std::log2 (220.0 / 100.0));
             // extreme aigu adouci au-dessus de 14 kHz (sifflantes, souffle)
             const double top = f > 14000.0 ? juce::jlimit (0.4, 1.0, 1.0 - 0.6 * std::log2 (f / 14000.0)) : 1.0;
             curveW[(size_t) k] = bass * top;
@@ -84,7 +91,8 @@ struct StereoSpace
     {
         std::fill (inM.begin(), inM.end(), 0.f); std::fill (inS.begin(), inS.end(), 0.f);
         std::fill (accS.begin(), accS.end(), 0.f); std::fill (outQ.begin(), outQ.end(), 0.f);
-        std::fill (dM.begin(), dM.end(), 0.0);
+        std::fill (dM.begin(), dM.end(), 0.0); std::fill (dS.begin(), dS.end(), 0.0);
+        active = false; warm = 0;
         std::fill (pm.begin(), pm.end(), 0.0); std::fill (ps.begin(), ps.end(), 0.0);
         std::fill (cms.begin(), cms.end(), std::complex<double>());
         std::fill (gP.begin(), gP.end(), 1.0); std::fill (gA.begin(), gA.end(), 1.0);
@@ -94,6 +102,28 @@ struct StereoSpace
     // w, d : 0..1 (lus a chaque trame, lisses)
     void setAmounts (double w, double d) noexcept { wTarget = juce::jlimit (0.0, 1.0, w); dTarget = juce::jlimit (0.0, 1.0, d); }
 
+    // largeur par bandes : w0 / w1 / w2 (0..2), coupures x1 < x2 en Hz
+    void setBands (double w0, double w1, double w2, double x1, double x2) noexcept
+    {
+        bw[0] = juce::jlimit (0.0, 2.0, w0); bw[1] = juce::jlimit (0.0, 2.0, w1); bw[2] = juce::jlimit (0.0, 2.0, w2);
+        bx1 = juce::jlimit (40.0, 16000.0, x1); bx2 = juce::jlimit (bx1 * 1.2, 20000.0, x2);
+    }
+    bool bandsNeutral() const noexcept { return std::abs (bw[0] - 1.0) + std::abs (bw[1] - 1.0) + std::abs (bw[2] - 1.0) < 1e-4; }
+
+    void updateBands()
+    {
+        const double key = bw[0] + 3.1 * bw[1] + 7.3 * bw[2] + 1e-3 * bx1 + 1e-6 * bx2;
+        if (key == bKey) return;
+        bKey = key;
+        auto st = [] (double t) { t = juce::jlimit (0.0, 1.0, t); return t * t * (3.0 - 2.0 * t); };
+        for (int k = 0; k < K; ++k)
+        {   // transitions douces (~2/3 d octave) : pas de marche d escalier entre les bandes
+            const double f = juce::jmax (1.0, (double) k * fs / (double) N);
+            const double t1 = st (std::log2 (f / bx1) * 1.5 + 0.5), t2 = st (std::log2 (f / bx2) * 1.5 + 0.5);
+            bandMul[(size_t) k] = bw[0] * (1.0 - t1) + t1 * ((1.0 - t2) * bw[1] + t2 * bw[2]);
+        }
+    }
+
     void runFrame()
     {
         for (int i = 0; i < N; ++i) { fM[(size_t) i] = inM[(size_t) i] * win[(size_t) i]; fS[(size_t) i] = inS[(size_t) i] * win[(size_t) i]; }
@@ -101,11 +131,16 @@ struct StereoSpace
         fft.performRealOnlyForwardTransform (fM.data());
         fft.performRealOnlyForwardTransform (fS.data());
         width += 0.35 * (wTarget - width); depth += 0.35 * (dTarget - depth);
+        updateBands();
         const double a = aStat, b = 1.0 - aStat;
         // gains bruts par bande
         for (int k = 0; k < K; ++k)
         {
             const std::complex<double> M (fM[(size_t) (2 * k)], fM[(size_t) (2 * k + 1)]), S (fS[(size_t) (2 * k)], fS[(size_t) (2 * k + 1)]);
+            // 2.8 : attaques (energie instantanee >> moyenne) : on les garde devant et au centre,
+            // ce sont les queues / l ambiance qui s ouvrent et reculent -> profondeur naturelle
+            const double eNow = std::norm (M) + std::norm (S), eAvg = pm[(size_t) k] + ps[(size_t) k] + 1e-18;
+            const double onset = juce::jlimit (0.0, 1.0, (eNow / eAvg - 1.6) / 3.0);
             pm[(size_t) k] = a * pm[(size_t) k] + b * std::norm (M);
             ps[(size_t) k] = a * ps[(size_t) k] + b * std::norm (S);
             cms[(size_t) k] = a * cms[(size_t) k] + b * (S * std::conj (M));
@@ -113,23 +148,27 @@ struct StereoSpace
             const double Pprim = juce::jmin (Ps, std::norm (cms[(size_t) k]) / Pm);   // part du Side expliquee par le Mid
             const double Pamb = juce::jmax (0.0, Ps - Pprim);
             const double cw = curveW[(size_t) k], ca = curveA[(size_t) k];
-            double g1 = 1.0 + width * 1.0 * cw;                                    // primaire : WIDTH seulement
-            double g2 = 1.0 + width * 1.5 * cw + depth * 2.2 * ca;                 // ambiance : WIDTH + 3D
-            // garde de correlation : Side de sortie <= 0,85 Mid (ou le Side d origine s il etait deja plus fort)
+            const double bm = bandMul[(size_t) k];
+            // 2.8 : plage elargie ; WIDTH ouvre tout le Side, 3D surtout l ambiance (queues, pas les attaques)
+            double g1 = (1.0 + width * 2.0 * cw * (1.0 - 0.4 * onset)) * bm;                           // primaire
+            double g2 = (1.0 + width * 2.8 * cw * (1.0 - 0.4 * onset) + depth * 4.0 * ca * (1.0 - 0.75 * onset)) * bm; // ambiance
+            // garde de correlation : Side de sortie <= 0,92 Mid (L et R jamais en opposition)
+            const double floorG = juce::jmin (1.0, bm);
             const double pout = g1 * g1 * Pprim + g2 * g2 * Pamb;
-            const double lim = juce::jmax (Ps, 0.72 * Pm);
+            const double lim = juce::jmax (Ps * floorG * floorG, 0.92 * Pm);
             if (pout > lim)
             {
                 const double r = std::sqrt (lim / pout);
-                g1 = juce::jmax (1.0, g1 * r); g2 = juce::jmax (1.0, g2 * r);
+                g1 = juce::jmax (floorG, g1 * r); g2 = juce::jmax (floorG, g2 * r);
             }
             tmpP[(size_t) k] = g1; tmpA[(size_t) k] = g2;
         }
         // lissage en frequence (moyenne sur ~1/6 octave) puis dans le temps : pas de "bruit musical"
+        for (int k = 0; k < K; ++k) { cP[(size_t) k + 1] = cP[(size_t) k] + tmpP[(size_t) k]; cA[(size_t) k + 1] = cA[(size_t) k] + tmpA[(size_t) k]; }
         for (int k = 0; k < K; ++k)
         {
-            double sp = 0, sa = 0; const int l = lo[(size_t) k], h = hi[(size_t) k];
-            for (int j = l; j <= h; ++j) { sp += tmpP[(size_t) j]; sa += tmpA[(size_t) j]; }
+            const int l = lo[(size_t) k], h = hi[(size_t) k];
+            const double sp = cP[(size_t) h + 1] - cP[(size_t) l], sa = cA[(size_t) h + 1] - cA[(size_t) l];
             const double inv = 1.0 / (double) (h - l + 1);
             gP[(size_t) k] += 0.5 * (sp * inv - gP[(size_t) k]);
             gA[(size_t) k] += 0.5 * (sa * inv - gA[(size_t) k]);
@@ -160,12 +199,36 @@ struct StereoSpace
     {
         inM[(size_t) (N - H + inCount)] = (float) M;
         inS[(size_t) (N - H + inCount)] = (float) S;
-        const double m = dM[(size_t) dPos];
-        dM[(size_t) dPos] = M;
+        const double m = dM[(size_t) dPos], sd = dS[(size_t) dPos];
+        dM[(size_t) dPos] = M; dS[(size_t) dPos] = S;
         if (++dPos >= N) dPos = 0;
-        const double s = outQ[(size_t) inCount];
-        if (++inCount >= H) { inCount = 0; runFrame(); }
+        // actif : Side traite ; au repos ou pendant le demarrage : Side seulement retarde (identique)
+        const double s = (active && warm == 0) ? (double) outQ[(size_t) inCount] : sd;
+        if (++inCount >= H) { inCount = 0; frame(); }
         M = m; S = s;
+    }
+
+    void frame()
+    {
+        const bool want = wTarget > 0.0 || dTarget > 0.0 || width > 1e-4 || depth > 1e-4 || ! bandsNeutral();
+        if (want)
+        {
+            if (! active)
+            {   // reprise : on recharge le recouvrement (4 trames) avant de basculer sur le Side traite
+                active = true; warm = N / H;
+                std::fill (accS.begin(), accS.end(), 0.f);
+                std::fill (gP.begin(), gP.end(), 1.0); std::fill (gA.begin(), gA.end(), 1.0);
+                if (! bandsNeutral()) { bKey = -1; updateBands(); std::copy (bandMul.begin(), bandMul.end(), gP.begin()); std::copy (bandMul.begin(), bandMul.end(), gA.begin()); }
+            }
+            runFrame();
+            if (warm > 0) --warm;
+        }
+        else
+        {
+            active = false; width = depth = 0.0;
+            std::move (inM.begin() + H, inM.end(), inM.begin());
+            std::move (inS.begin() + H, inS.end(), inS.begin());
+        }
     }
 };
 }

@@ -92,6 +92,7 @@ juce::Rectangle<float> OrbView::orbArea() const
 
 void OrbView::timerCallback()
 {
+    if (proc.uiIdle()) { if (std::abs (value() - idleVal) < 1.0e-4f && flash <= 0.f && level < 0.002f) return; idleVal = value(); }   // 2.8 : en silence, seulement si la valeur bouge
     if (proc.apvts.getRawParameterValue ("bypass")->load() > 0.5f) return;   // 2.6 : visualiseurs en pause quand ravenn est bypasse
     if (! isShowing()) return;
     const float pk = proc.orbPeakAcc.exchange (0.f);

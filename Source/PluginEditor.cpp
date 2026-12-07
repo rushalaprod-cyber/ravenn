@@ -149,6 +149,7 @@ void RavennLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
     {
         float zero = 0.f;
         if (slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0) zero = (float) slider.valueToProportionOfLength (0.0);
+        if (slider.getProperties().contains ("zeroAt")) zero = (float) slider.valueToProportionOfLength ((double) slider.getProperties()["zeroAt"]);   // 2.8 : neutre au milieu (ex. largeur 100 %)
         ui::drawVenomKnob (g, b, pos, zero, startAngle, endAngle, ui::violet, slider.isMouseButtonDown() ? 1.f : (slider.isMouseOver() ? 0.35f : 0.f),
                            (float) (double) slider.getProperties().getWithDefault ("hz", 1.0));
         return;
@@ -157,6 +158,7 @@ void RavennLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
     {
         float zero = 0.f;
         if (slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0) zero = (float) slider.valueToProportionOfLength (0.0);
+        if (slider.getProperties().contains ("zeroAt")) zero = (float) slider.valueToProportionOfLength ((double) slider.getProperties()["zeroAt"]);   // 2.8 : neutre au milieu (ex. largeur 100 %)
         ui::drawMarbleKnob (g, b, pos, zero, startAngle, endAngle, slider.getTextFromValue (slider.getValue()));
         return;
     }
@@ -164,6 +166,7 @@ void RavennLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
     {
         float zero = 0.f;
         if (slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0) zero = (float) slider.valueToProportionOfLength (0.0);
+        if (slider.getProperties().contains ("zeroAt")) zero = (float) slider.valueToProportionOfLength ((double) slider.getProperties()["zeroAt"]);   // 2.8 : neutre au milieu (ex. largeur 100 %)
         ui::drawTitaniumKnob (g, b, pos, zero, startAngle, endAngle, slider.findColour (Slider::rotarySliderFillColourId),
                               slider.getTextFromValue (slider.getValue()));
         return;
@@ -195,6 +198,7 @@ void RavennLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
     float zero = 0.f;
     if (slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0)
         zero = (float) slider.valueToProportionOfLength (0.0);
+    if (slider.getProperties().contains ("zeroAt")) zero = (float) slider.valueToProportionOfLength ((double) slider.getProperties()["zeroAt"]);
     const float a0 = startAngle + zero * (endAngle - startAngle);
     const float a1 = startAngle + pos * (endAngle - startAngle);
 
@@ -763,6 +767,8 @@ void Spectrum::timerCallback()
         const float target = juce::jlimit (-60.f, 18.f, acc / (float) n + 24.f);
         viewTop += 0.08f * (target - viewTop);
     }
+    quietTicks = (inSilent && outSilent) ? quietTicks + 1 : 0;   // 2.8 : silence = plus de repaint
+    if (quietTicks > 3) return;
     repaint();
 }
 
@@ -771,9 +777,6 @@ void Spectrum::paint (juce::Graphics& g)
     using namespace juce;
     const float s = (float) getWidth() / 770.f;
     auto r = getLocalBounds().toFloat();
-    drawPanelFrame (g, r, ui::cyan, s);
-    drawPanelTitle (g, r, "SPECTRUM", ui::cyan, s);
-
     auto plotAll = r.reduced (14.f * s).withTrimmedTop (22.f * s).withTrimmedBottom (12.f * s);
     auto scaleArea = plotAll.removeFromRight (40.f * s);
     auto plot = plotAll;
@@ -784,6 +787,12 @@ void Spectrum::paint (juce::Graphics& g)
     auto xOf = [&] (float f) { return plot.getX() + plot.getWidth() * std::log (f / fMin) / std::log (fMax / fMin); };
     auto yOf = [&] (float db) { return plot.getY() + plot.getHeight() * (top - jlimit (bot, top, db)) / range; };
 
+    // 2.8 : cadre, toile de fond, grille et echelle : une image en cache (nette a tous les zooms),
+    // reconstruite seulement quand l echelle dB bouge (pas de 6 dB) ou que l apparence change
+    gridCache.paint (g, getLocalBounds(), (juce::int64) top * 4 + (ui::appearance.cover ? 1 : 0) + (juce::int64) ui::cyan.getARGB() * 1000, [&] (Graphics& g)
+    {
+    drawPanelFrame (g, r, ui::cyan, s);
+    drawPanelTitle (g, r, "SPECTRUM", ui::cyan, s);
     // Toile de fond : la cover, floutee (on ne garde que ses teintes)
     {
         if (! coverSrc.isValid()) coverSrc = ImageCache::getFromMemory (BinaryData::cover_jpg, BinaryData::cover_jpgSize);
@@ -817,6 +826,7 @@ void Spectrum::paint (juce::Graphics& g)
         g.drawText (String ((int) db) + " dB", Rectangle<float> (scaleArea.getX() + 3.f * s, y - 6.f * s, scaleArea.getWidth(), 12.f * s),
                     Justification::centredLeft);
     }
+    });
 
     auto curve = [&] (const std::vector<float>& d, bool closed)
     {
@@ -1141,6 +1151,7 @@ void StereoView::mouseDrag (const juce::MouseEvent& e)
 
 void StereoView::timerCallback()
 {
+    if (proc.uiIdle()) return;   // 2.8 : silence = plus de repaint
     if (proc.apvts.getRawParameterValue ("bypass")->load() > 0.5f) return;   // 2.6 : visualiseurs en pause quand ravenn est bypasse
     autoSpin += 0.004f;
     if (mode == 2)
@@ -1413,50 +1424,71 @@ void StereoView::paintWaterfall (juce::Graphics& g, juce::Rectangle<float> a, fl
 }//==============================================================================
 void LimiterView::paint (juce::Graphics& g)
 {
+    // 2.8 : affichage facon Pro-L 2 : forme d onde qui defile, entree (claire), sortie (pleine),
+    // la difference en rouge = ce que le limiteur retire ; courbe de reduction en haut.
     using namespace juce;
-    auto r = getLocalBounds().toFloat();
-    g.setColour (Colours::black.withAlpha (0.55f));
-    g.fillRect (r);
-    g.setColour (ui::edge);
-    g.drawRect (r, 1.f);
-    auto plot = r.reduced (4.f);
-    const float ceilDb = proc.apvts.getRawParameterValue ("limCeil")->load();
-    constexpr float range = 24.f;   // de 0 dB (haut) a -24 dB
+    const auto full = getLocalBounds().toFloat();
+    auto plot = full.reduced (4.f);
+    plot.removeFromRight (30.f);   // echelle a droite
+    constexpr float range = 30.f;  // 0 dB (haut) a -30 dB
     auto yOf = [&] (float db) { return plot.getY() + plot.getHeight() * jlimit (0.f, 1.f, -db / range); };
+    gridCache.paint (g, getLocalBounds(), 1, [&] (Graphics& gg)
+    {
+        gg.setColour (Colours::black.withAlpha (0.6f));
+        gg.fillRect (full);
+        gg.setColour (ui::edge);
+        gg.drawRect (full, 1.f);
+        gg.setFont (ui::font (9.f, true));
+        for (float db = -3.f; db >= -27.f; db -= 3.f)
+        {
+            const float y = yOf (db);
+            gg.setColour (Colours::white.withAlpha (std::fmod (-db, 6.f) < 0.1f ? 0.07f : 0.035f));
+            gg.drawHorizontalLine ((int) y, plot.getX(), plot.getRight());
+            if (std::fmod (-db, 6.f) < 0.1f)
+            {
+                gg.setColour (ui::dim);
+                gg.drawText (String ((int) db), Rectangle<float> (plot.getRight() + 2.f, y - 6.f, 26.f, 12.f), Justification::centredLeft);
+            }
+        }
+    });
 
     constexpr int N = 512;
     const int w0 = proc.limViewWrite.load (std::memory_order_acquire);
     const float dx = plot.getWidth() / (float) (N - 1);
-    Path in, gr;
+    Path in, out, grLine;
     in.startNewSubPath (plot.getX(), plot.getBottom());
-    gr.startNewSubPath (plot.getX(), plot.getY());
+    out.startNewSubPath (plot.getX(), plot.getBottom());
+    float maxGr = 0.f;
     for (int i = 0; i < N; ++i)
     {
         const int idx = (w0 + i) % N;
         const float pk = proc.limViewIn[(size_t) idx].load (std::memory_order_relaxed);
         const float pkDb = pk > 1e-6f ? Decibels::gainToDecibels (pk) : -100.f;
+        const float grDb = jmin (0.f, proc.limViewGr[(size_t) idx].load (std::memory_order_relaxed));
+        maxGr = jmin (maxGr, grDb);
         const float x = plot.getX() + (float) i * dx;
         in.lineTo (x, yOf (jmin (0.f, pkDb)));
-        gr.lineTo (x, yOf (proc.limViewGr[(size_t) idx].load (std::memory_order_relaxed)));
+        out.lineTo (x, yOf (jmin (0.f, pkDb + grDb)));
+        const float yg = plot.getY() + plot.getHeight() * 0.42f * jlimit (0.f, 1.f, -grDb / 12.f);
+        if (i == 0) grLine.startNewSubPath (x, yg); else grLine.lineTo (x, yg);
     }
     in.lineTo (plot.getRight(), plot.getBottom()); in.closeSubPath();
-    gr.lineTo (plot.getRight(), plot.getY()); gr.closeSubPath();
-
-    g.setGradientFill (ColourGradient (ui::blue.withAlpha (0.7f), 0, plot.getY(), ui::blue.withAlpha (0.1f), 0, plot.getBottom(), false));
+    out.lineTo (plot.getRight(), plot.getBottom()); out.closeSubPath();
+    g.setColour (ui::red.withAlpha (0.75f));                  // ce qui depasse = retire par le limiteur
     g.fillPath (in);
-    g.setColour (ui::red.withAlpha (0.8f));
-    g.fillPath (gr);
+    g.setGradientFill (ColourGradient (ui::text.withAlpha (0.55f), 0, plot.getY(), ui::blue.withAlpha (0.18f), 0, plot.getBottom(), false));
+    g.fillPath (out);
+    g.setColour (ui::text.withAlpha (0.8f));
+    g.strokePath (grLine, PathStrokeType (1.2f));
     // plafond
-    g.setColour (ui::cyan);
+    const float ceilDb = proc.apvts.getRawParameterValue ("limCeil")->load();
     const float yc = yOf (ceilDb);
+    g.setColour (ui::cyan.withAlpha (0.9f));
     g.drawHorizontalLine ((int) yc, plot.getX(), plot.getRight());
     g.setFont (ui::font (9.f, true));
-    g.drawText (ui::vt ("CEILING ") + String (ceilDb, 1), Rectangle<float> (plot.getRight() - 90.f, yc + 1.f, 88.f, 12.f), Justification::centredRight);
-    g.setColour (ui::dim);
-    for (float db : { -6.f, -12.f, -18.f })
-        g.drawText (String ((int) db), Rectangle<float> (plot.getX() + 2.f, yOf (db) - 6.f, 30.f, 12.f), Justification::centredLeft);
-    g.setColour (ui::text.withAlpha (0.8f));
-    g.drawText (ui::vt ("ENTREE + REDUCTION"), plot.removeFromTop (12.f), Justification::centredLeft);
+    g.drawText (ui::vt ("CEILING ") + String (ceilDb, 1), Rectangle<float> (plot.getRight() - 96.f, yc + 1.f, 94.f, 12.f), Justification::centredRight);
+    g.setColour (ui::text.withAlpha (0.85f));
+    g.drawText (ui::vt ("REDUCTION MAX ") + String (maxGr, 1) + " dB", Rectangle<float> (plot.getX() + 4.f, plot.getY() + 2.f, 200.f, 12.f), Justification::centredLeft);
 }
 
 //==============================================================================
@@ -2076,26 +2108,14 @@ void ClipGauge::paint (juce::Graphics& g)
 void GlueMeter::timerCallback()
 {
     if (proc.apvts.getRawParameterValue ("bypass")->load() > 0.5f) return;   // 2.6 : visualiseurs en pause quand ravenn est bypasse
-    const float gr = proc.glueGrAcc.exchange (0.f);
-    needle += (gr < needle ? 0.6f : 0.2f) * (gr - needle);   // 2.6 : retombe plus vite = plus vivant
-    // 2.6 : le visuel suit la musique : niveau rapide vs moyen -> impulsion sur les attaques
-    const float pk = proc.glueLvlAcc.exchange (0.f);
-    lvl += (pk > lvl ? 0.7f : 0.25f) * (pk - lvl);
-    lvlSlow += 0.04f * (lvl - lvlSlow);
-    const float hit = juce::jlimit (0.f, 1.f, (lvl - lvlSlow * 1.15f) * 6.f);
-    pulse = juce::jmax (hit, pulse * 0.82f);
-    t += 1.f / 30.f;
-    // gouttes qui se detachent du pont (plus la glue est haute et plus ca tape, plus ca coule)
     auto* pa = proc.apvts.getParameter ("glueAmt");
     const float amt = pa != nullptr ? pa->getValue() : 0.f;
-    if (fieldW > 0 && amt > 0.15f && hit > 0.5f && drops.size() < 5 && juce::Random::getSystemRandom().nextFloat() < 0.35f + amt * 0.5f)
-    {
-        const float rad = (float) juce::jmin (fieldW, fieldH) * 0.18f;
-        drops.push_back ({ fieldW * 0.5f + (juce::Random::getSystemRandom().nextFloat() - 0.5f) * rad, fieldH * 0.5f + rad * 1.1f, 0.f,
-                           rad * (0.22f + 0.12f * juce::Random::getSystemRandom().nextFloat()) });
-    }
-    for (auto& d : drops) { d.vy += 0.045f; d.y += d.vy; }
-    drops.erase (std::remove_if (drops.begin(), drops.end(), [this] (const Drop& d) { return d.y - d.r > (float) fieldH; }), drops.end());
+    if (proc.uiIdle()) { if (amt != lastAmt) { lastAmt = amt; repaint(); } return; }   // 2.8 : en silence, seulement si GLUE bouge
+    lastAmt = amt;
+    const float gr = proc.glueGrAcc.exchange (0.f);
+    needle += (gr < needle ? 0.6f : 0.2f) * (gr - needle);
+    hist[(size_t) histPos] = needle;
+    histPos = (histPos + 1) % histN;
     repaint();
 }
 
@@ -2121,95 +2141,55 @@ void GlueMeter::mouseDoubleClick (const juce::MouseEvent&)
 
 void GlueMeter::paint (juce::Graphics& g)
 {
+    // 2.8 : sobre : quantite + reduction en grand, historique de la reduction qui defile
     using namespace juce;
     const float s = ui::uiScale;
-    auto r = getLocalBounds().toFloat().reduced (6.f * s);
-    auto* pa = glueAmtParam (proc);
-    const float amt = pa != nullptr ? pa->getValue() : 0.f;
-    const float grN = jlimit (0.f, 1.f, -needle / 4.f + 0.35f * pulse);   // 2.6 : reagit plus (4 dB = ecrasement complet, + attaques)
-    const Colour acc = ui::violet;
-
-    // --- champ de "metaballs" (demi resolution), eclaire comme une matiere noire brillante
-    auto fr = r.withTrimmedTop (22.f * s).withTrimmedBottom (40.f * s);
-    fr = fr.withSizeKeepingCentre (jmin (fr.getWidth(), fr.getHeight() * 1.15f), jmin (fr.getHeight(), fr.getWidth() * 0.85f));
-    const int W = jmax (16, (int) (fr.getWidth() / 2.f)), H = jmax (12, (int) (fr.getHeight() / 2.f));
-    if (field.getWidth() != W || field.getHeight() != H) { field = Image (Image::ARGB, W, H, true, SoftwareImageType()); drops.clear(); }
-    fieldW = W; fieldH = H;
-    const float cx = W * 0.5f, cy = H * 0.5f;
-    const float sep = W * (0.25f - 0.19f * amt);                            // la glue rapproche les gouttes
-    const float squashX = 1.f + 0.2f * grN, squashY = 1.f - 0.24f * grN;   // la compression les ecrase
-    const float rad = (float) jmin (W, H) * (0.17f + 0.03f * amt) * (1.f + 0.08f * pulse);   // respire avec les attaques
-    struct B { float x, y, r; };
-    const B bl[4] = {
-        { cx - sep + 1.5f * std::sin (t * 1.3f), cy + 1.2f * std::sin (t * 0.9f), rad },
-        { cx + sep + 1.5f * std::sin (t * 1.1f + 2.f), cy + 1.2f * std::cos (t * 0.8f), rad * 0.92f },
-        { cx + 0.8f * std::sin (t * 0.7f), cy + rad * (1.15f + 0.25f * std::sin (t * 0.6f)) * (0.6f + 0.4f * amt), rad * (0.22f + 0.3f * amt) },   // goutte qui pend sous le pont
-        { 0.f, 0.f, 0.f } };
-    auto fieldAt = [&] (float x, float y)
+    const auto full = getLocalBounds().toFloat();
+    auto r = full.reduced (8.f * s);
+    auto head = r.removeFromTop (34.f * s);
+    auto foot = r.removeFromBottom (16.f * s);
+    auto plot = r.reduced (0.f, 4.f * s);
+    constexpr float range = 6.f;   // 0 a -6 dB : un glue de bus travaille entre 0,5 et 4 dB
+    auto yOf = [&] (float db) { return plot.getY() + plot.getHeight() * jlimit (0.f, 1.f, -db / range); };
+    gridCache.paint (g, getLocalBounds(), 1, [&] (Graphics& gg)
     {
-        float v = 0.f;
-        for (const auto& b : bl)
+        gg.setColour (Colours::black.withAlpha (0.45f));
+        gg.fillRoundedRectangle (plot, 4.f * s);
+        gg.setFont (ui::font (9.f * s, true));
+        for (float db : { -1.f, -2.f, -4.f, -6.f })
         {
-            if (b.r <= 0.01f) continue;
-            const float dx = (x - b.x) / squashX, dy = (y - b.y) / squashY;
-            v += b.r * b.r / (dx * dx + dy * dy + 0.3f);
+            const float y = yOf (db);
+            gg.setColour (Colours::white.withAlpha (0.06f));
+            gg.drawHorizontalLine ((int) y, plot.getX(), plot.getRight() - 24.f * s);
+            gg.setColour (ui::dim);
+            gg.drawText (String ((int) db), Rectangle<float> (plot.getRight() - 22.f * s, y - 6.f * s, 20.f * s, 12.f * s), Justification::centredRight);
         }
-        for (const auto& d : drops)   // gouttes : etirees vers le haut (filet visqueux tant qu elles sont proches)
-        {
-            const float dx = x - d.x, dy = (y - d.y) / (1.f + 0.25f * d.vy);
-            v += d.r * d.r / (dx * dx + dy * dy + 0.3f);
-        }
-        return v;
-    };
-    const float lx = -0.45f, ly = -0.6f, lz = 0.66f;                     // lumiere en haut a gauche
+    });
+    // historique : la reduction descend du haut (comme un VU de compresseur couche)
+    auto area = plot.withTrimmedRight (26.f * s);
+    Path p;
+    p.startNewSubPath (area.getX(), area.getY());
+    for (int i = 0; i < histN; ++i)
     {
-        Image::BitmapData bd (field, Image::BitmapData::readWrite);
-        for (int y = 0; y < H; ++y)
-            for (int x = 0; x < W; ++x)
-            {
-                const float fx = (float) x, fy = (float) y, v = fieldAt (fx, fy);
-                const float edge = jlimit (0.f, 1.f, (v - 1.f) * 4.f);
-                if (edge <= 0.f) { bd.setPixelColour (x, y, Colours::transparentBlack); continue; }
-                // normale de la surface : pente du champ (bombee au bord, plate au coeur)
-                // hauteur spherique : pour une goutte seule f = r2/d2, donc z = r * sqrt (1 - 1/f)
-                auto hgt = [&] (float px_, float py_) { return rad * std::sqrt (jmax (0.f, 1.f - 1.f / jmax (1.f, fieldAt (px_, py_)))); };
-                const float gx = 0.5f * (hgt (fx + 1.f, fy) - hgt (fx - 1.f, fy)), gy = 0.5f * (hgt (fx, fy + 1.f) - hgt (fx, fy - 1.f));
-                const float nx = -gx, ny = -gy;
-                const float nl = 1.f / std::sqrt (nx * nx + ny * ny + 1.f);
-                const float n0 = nx * nl, n1 = ny * nl, n2 = nl;
-                const float diff = jmax (0.f, n0 * lx + n1 * ly + n2 * lz);
-                // reflet speculaire (Blinn) : demi vecteur entre la lumiere et la vue (0, 0, 1)
-                const float hx = lx, hy = ly, hz = lz + 1.f, hn = 1.f / std::sqrt (hx * hx + hy * hy + hz * hz);
-                const float spec = std::pow (jmax (0.f, (n0 * hx + n1 * hy + n2 * hz) * hn), 60.f);
-                const float rim = std::pow (1.f - n2, 3.f);
-                Colour col = Colour (0xff040306).interpolatedWith (acc, 0.08f + 0.6f * diff * diff * diff)
-                                 .interpolatedWith (acc.brighter (0.6f), 0.5f * rim)
-                                 .interpolatedWith (Colours::white, jmin (1.f, spec * 0.9f));
-                bd.setPixelColour (x, y, col.withAlpha (edge));
-            }
+        const float v = hist[(size_t) ((histPos + i) % histN)];
+        p.lineTo (area.getX() + area.getWidth() * (float) i / (float) (histN - 1), yOf (v));
     }
-    // ombre douce sous la matiere, qui s ecrase avec la compression
-    g.setColour (Colours::black.withAlpha (0.45f));
-    g.fillEllipse (fr.withSizeKeepingCentre (fr.getWidth() * (0.55f + 0.25f * amt) * squashX, fr.getHeight() * 0.08f).translated (0.f, fr.getHeight() * 0.3f));
-    g.setImageResamplingQuality (Graphics::highResamplingQuality);
-    g.setOpacity (1.f);   // drawImage reprend l opacite de la couleur courante (le halo a 4 %)
-    g.drawImage (field, fr, RectanglePlacement::stretchToFit);
-
-    // --- quantite en haut, reduction de gain en bas, aide discrete
+    p.lineTo (area.getRight(), area.getY());
+    p.closeSubPath();
+    g.setGradientFill (ColourGradient (ui::violet.withAlpha (0.65f), 0, area.getY(), ui::violet.withAlpha (0.12f), 0, yOf (-range), false));
+    g.fillPath (p);
+    // textes
+    auto* pa = glueAmtParam (proc);
+    const float amt = pa != nullptr ? pa->convertFrom0to1 (pa->getValue()) * 0.01f : 0.f;   // 2.8 : valeur reelle (courbe progressive)
     g.setColour (ui::text);
-    g.setFont (ui::font (15.f * s, true));
-    g.drawText ("glue " + String (roundToInt (amt * 100.f)) + " %", r.removeFromTop (20.f * s), Justification::centred);
-    auto bot = r.removeFromBottom (38.f * s);
-    auto bar = bot.removeFromTop (6.f * s).withSizeKeepingCentre (r.getWidth() * 0.6f, 3.f * s);
-    g.setColour (ui::track); g.fillRoundedRectangle (bar, 1.5f * s);
-    g.setColour (acc.withAlpha (0.9f));
-    g.fillRoundedRectangle (bar.withSizeKeepingCentre (bar.getWidth() * grN, bar.getHeight()), 1.5f * s);
-    g.setColour (ui::text.withAlpha (0.85f));
+    g.setFont (ui::font (22.f * s, true));
+    g.drawText (String (needle, 1) + " dB", head.removeFromLeft (head.getWidth() * 0.5f), Justification::centredLeft);
+    g.setColour (ui::text.withAlpha (0.7f));
     g.setFont (ui::font (13.f * s, false));
-    g.drawText (String (needle, 1) + " db", bot.removeFromTop (17.f * s), Justification::centred);
-    g.setColour (ui::dim.withAlpha (isMouseOver() ? 0.9f : 0.5f));
-    g.setFont (ui::font (11.f * s, false));
-    g.drawText ("drag to glue  .  double-click to reset", bot, Justification::centred);
+    g.drawText ("glue " + String (roundToInt (amt * 100.f)) + " %", head, Justification::centredRight);
+    g.setColour (ui::dim.withAlpha (isMouseOver() ? 0.9f : 0.45f));
+    g.setFont (ui::font (10.f * s, false));
+    g.drawText ("drag to glue  .  double-click to reset", foot, Justification::centred);
 }
 
 void VhsInfo::show (const juce::String& t, const juce::String& v, const juce::String& x)
@@ -2612,7 +2592,7 @@ RavennEditor::RavennEditor (RavennProcessor& p)
       analog   (p.apvts, "analog",   "ANALOG",     ui::amber,  tr ("Feeling analogique (transfo, aigus adoucis, saturation, crosstalk) sans aucun bruit.")),
       in       (p.apvts, "in",       "IN",         ui::cyan,   tr ("Gain d'entrée. Tout le reste réagit à ce que tu envoies.")),
       clip     (p.apvts, "clip",     "CLIPPER",    ui::red,    tr ("Pousse le son dans le clipper. En mode bande : force du clip dans la bande choisie.")),
-      out      (p.apvts, "out",      "OUT",        ui::cyan,   tr ("Volume de sortie, tout à la fin. Pour comparer à volume égal.")),
+      out      (p.apvts, "out",      "OUTPUT",      ui::cyan,   tr ("Volume de sortie, tout à la fin. Pour comparer à volume égal.")),
       tilt     (p.apvts, "tilt",     "TILT",       ui::cyan,   tr ("Bascule le spectre autour de 1 kHz : + = plus brillant, - = plus chaud.")),
       lowShelf (p.apvts, "lowShelf", "LOW",        ui::cyan,   tr ("Low shelf à 100 Hz.")),
       air      (p.apvts, "air",      "AIR",        ui::cyan,   tr ("AIR : ouvre le haut du spectre (shelf à 12 kHz + excitation au-dessus de 11 kHz) et recule tout seul sur les sifflantes.")),
@@ -2670,8 +2650,8 @@ RavennEditor::RavennEditor (RavennProcessor& p)
       dsRange  (p.apvts, "dsRange",  "RANGE",      ui::violet, tr ("Réduction maximale (0 = de-esser coupé).")),
       specRes  (p.apvts, "specRes",  "RESONANCE",  ui::red,    tr ("Dompte les résonances : creuse les pics étroits qui dépassent leur voisinage.")),
       specSpeed(p.apvts, "specSpeed","SPEED",      ui::pink,   tr ("Vitesse de l'équilibreur : lent = transparent, rapide = suit chaque passage.")),
-      clipXLo  (p.apvts, "clipXLo",  "LOW | MID",  ui::pink,   tr ("Fréquence entre les bandes LOW et MID du clipper (mode bande).")),
-      clipXHi  (p.apvts, "clipXHi",  "MID | HIGH", ui::pink,   tr ("Fréquence entre les bandes MID et HIGH du clipper (mode bande).")),
+      clipXLo  (p.apvts, "clipXLo",  "LOW / MID",  ui::pink,   tr ("Fréquence entre les bandes LOW et MID du clipper (mode bande).")),
+      clipXHi  (p.apvts, "clipXHi",  "MID / HIGH", ui::pink,   tr ("Fréquence entre les bandes MID et HIGH du clipper (mode bande).")),
       dsFreqHi (p.apvts, "dsFreqHi", "FREQ HIGH",  ui::cyan,   tr ("Haut de la bande du de-esser : au-dessus, rien n'est touché (garde l'air).")),
       voiceQ   (p.apvts, "voiceQ",   "VOICE Q",    ui::pink,   tr ("Largeur de la zone de la voix : petit = large et doux, grand = étroit et précis.")),
       depth3dHi(p.apvts, "depth3dHi","3D TO",      ui::pink,   tr ("La 3D n'agit qu'en dessous de cette fréquence.")),
@@ -2696,7 +2676,7 @@ RavennEditor::RavennEditor (RavennProcessor& p)
       limTP     (p.apvts, "limTP",     "TRUE PEAK",  ui::cyan,   tr ("Contrôle aussi les pics entre les échantillons (inter-sample).")),
       limUnity  (p.apvts, "limUnity",  "UNITY",      ui::amber,  tr ("Écoute à gain égal : compense le GAIN pour juger la limitation sans l'effet volume.")),
       clipMS    (p.apvts, "clipMS",    "M/S",        ui::violet, tr ("Clippe le centre et les côtés séparément : le centre reste solide, les côtés gardent leur ampleur.")),
-      dsListen  (p.apvts, "dsListen",  "LISTEN",     ui::amber,  tr ("N'écoute que ce que le de-esser retire.")),
+      dsListen  (p.apvts, "dsListen",  "LISTEN",     ui::amber,  tr ("N'écoute que la bande de détection (pour bien placer FREQ et FREQ HIGH).")),
       specCut   (p.apvts, "specCut",   "CUT ONLY",   ui::amber,  tr ("L'équilibreur ne fait que creuser, jamais remonter.")),
       dsAuto    (p.apvts, "dsAuto",    "AUTO",       ui::green,  tr ("De-esser automatique : le seuil suit tout seul le niveau habituel des aigus, seules les sifflantes qui dépassent sont réduites.")),
       glueOn    (p.apvts, "glueOn",    "GLUE ON",    ui::cyan,   tr ("Active le glue (compresseur de bus) : il soude les éléments entre eux.")),
@@ -2713,14 +2693,18 @@ RavennEditor::RavennEditor (RavennProcessor& p)
       spectrum (p), stereoView (p), limView (p), scope (p), meters (p), autoMaster (p), mbPage (p), browser (p),
       voiceView (p.apvts, true, "voiceFreq", {}, "voiceQ", "voice"), d3View (p.apvts, false, "depth3dFreq", "depth3dHi", "depth3dQ"),
       dsView (p), clipGauge (p), glueMeter (p), stemDialog (p), changes (p),
-      imgX1 (p.apvts, "imgX1", "LOW | MID",  ui::pink,   tr ("Coupure entre les largeurs LOW et MID.")),
-      imgX2 (p.apvts, "imgX2", "MID | HIGH", ui::pink,   tr ("Coupure entre les largeurs MID et HIGH.")),
+      imgX1 (p.apvts, "imgX1", "LOW / MID",  ui::pink,   tr ("Coupure entre les largeurs LOW et MID.")),
+      imgX2 (p.apvts, "imgX2", "MID / HIGH", ui::pink,   tr ("Coupure entre les largeurs MID et HIGH.")),
       kick  (p.apvts, "kick",  "KICK",       ui::red,    tr ("Kick Presence : à chaque kick, pousse son corps (60 Hz) et son clic (3,5 kHz). Entre les kicks rien ne bouge : la basse et la voix restent intactes.")),
       satSlope  (p.apvts, "satSlope",  ui::amber, tr ("Pente des coupures entre les bandes : 12 dB/oct = transitions douces et larges, 24 = standard, 48 = bandes bien séparées."), { "12", "24", "48" }),
       clipSlope (p.apvts, "clipSlope", ui::amber, tr ("Pente des coupures entre les bandes : 12 dB/oct = transitions douces et larges, 24 = standard, 48 = bandes bien séparées."), { "12", "24", "48" }),
       imgSlope  (p.apvts, "imgSlope",  ui::amber, tr ("Pente des coupures entre les bandes : 12 dB/oct = transitions douces et larges, 24 = standard, 48 = bandes bien séparées."), { "12", "24", "48" }),
       glueAuto (p.apvts, "glueAuto", "AUTO GAIN", ui::green, tr ("Auto gain du glue : rend automatiquement le volume perdu par la compression (environ 85 % de la réduction moyenne).")),
       dsOn     (p.apvts, "dsOn",     "DE-ESSER",  ui::cyan,  tr ("Active ou coupe le de-esser.")),
+      dsLook   (p.apvts, "dsLook",   "LOOKAHEAD", ui::cyan,   tr ("Anticipation : le de-esser voit la sifflante avant qu'elle arrive et l'attrape dès le début (ajoute un peu de latence).")),
+      dsLink   (p.apvts, "dsLink",   "STEREO LINK", ui::violet, tr ("Lien stéréo : 100 % = même réduction sur les deux canaux (image stable), 0 % = chaque canal se traite seul.")),
+      dsMode   (p.apvts, "dsMode",   tr ("ALLROUND : pour un mix entier (seuil absolu). SINGLE VOCAL : pour une voix seule, ne réagit que quand la sifflante domine la voix.")),
+      dsBand   (p.apvts, "dsBand",   tr ("SPLIT : seule la bande des sifflantes baisse (le plus transparent). WIDE : tout le signal baisse pendant la sifflante (plus naturel sur une voix).")),
       clipWave (p), maskMeter (p),
       clipMSAmt (p.apvts, "clipMSAmt", "MID-SIDE", ui::violet, tr ("Mid-Side (façon ASH) : 0 % = clip stéréo L/R classique, 100 % = le centre et les côtés sont clippés séparément (le centre reste solide, les côtés gardent leur ampleur).")),
       postClip  (p.apvts, "postClip",  "POST CLIP", ui::cyan,  tr ("Gain après le clipper (façon ASH) : rattrape ou baisse le niveau juste après le clip, avant le reste de la chaîne.")),
@@ -2806,7 +2790,7 @@ RavennEditor::RavennEditor (RavennProcessor& p)
     for (auto* c : std::initializer_list<juce::Component*> { &voiceQ, &voiceView, &voicePresetBox }) place (*c, 1);
     for (auto* c : std::initializer_list<juce::Component*> { &glueOn, &glueThr, &glueRatio, &glueAtt, &glueRel, &glueMakeup, &glueMix, &glueHpf, &glueMeter })
         place (*c, 8);
-    for (auto* c : std::initializer_list<juce::Component*> { &dsView, &dsFreqHi }) place (*c, 6);
+    for (auto* c : std::initializer_list<juce::Component*> { &dsView, &dsFreqHi, &dsLook, &dsLink, &dsMode, &dsBand }) place (*c, 6);
     for (auto* c : std::initializer_list<juce::Component*> { &clipGauge, &clipXLo, &clipXHi }) place (*c, 0);
     place (matchRefBtn, 4); place (changesRefBtn, 4);
 
@@ -2838,10 +2822,13 @@ RavennEditor::RavennEditor (RavennProcessor& p)
     mbResetBtn.setTooltip (tr ("Remet cette partie à zéro (annulable)."));
     mbResetBtn.onClick = [this] { resetSection ("MULTIBAND"); };
     // VOICE FOCUS, HIGH AIR, KICK et ANALOG sont fusionnes dans VOICE, AIR, PUNCH et CHARACTER
-    for (auto* c : std::initializer_list<juce::Component*> { &voiceFocus, &airHigh, &kick, &analog, &clipMS, &out })
+    for (auto* c : std::initializer_list<juce::Component*> { &voiceFocus, &airHigh, &kick, &analog, &clipMS })
         for (auto it = pageOf.begin(); it != pageOf.end();)
             it = (it->first == c) ? pageOf.erase (it) : it + 1;
-    for (auto* c : std::initializer_list<juce::Component*> { &voiceFocus, &airHigh, &kick, &analog, &clipMS, &out }) c->setVisible (false);
+    for (auto* c : std::initializer_list<juce::Component*> { &voiceFocus, &airHigh, &kick, &analog, &clipMS }) c->setVisible (false);
+    place (out, 3);
+    // 2.8 : largeurs par bande : 100 % = neutre, l arc part du milieu (avant : partait de 0 et semblait a moitie)
+    for (auto* k : { &imgLow, &imgMid, &imgHigh }) k->slider.getProperties().set ("zeroAt", 100.0);   // 2.8 : OUTPUT en dB dans le panneau OUTPUT (0 dB = aiguille au milieu)
     place (air, 1);
 
     // ---- 1.8
@@ -3107,7 +3094,6 @@ RavennEditor::RavennEditor (RavennProcessor& p)
         { "VOICE",                 ui::red,    1, {}, {} },
         { "3D",                    ui::violet, 7, {}, {} },
         { "GLUE",                  ui::red,    8, {}, {} },
-        { "GLUE METER",            ui::cyan,   8, {}, {} },
         { "CLIPPER METER",         ui::red,    0, {}, {} },
         { "FRESH AIR",             ui::cyan,   1, {}, {} },
         { "STEREO",                ui::violet, 7, {}, {} },
@@ -3650,8 +3636,12 @@ void RavennEditor::paint (juce::Graphics& g)
     if (background.isNull() || bgPage != page || bgScale != pxs
         || background.getWidth() != roundToInt (getWidth() * pxs) || background.getHeight() != roundToInt (getHeight() * pxs))
         buildBackground (pxs);
+    g.setOpacity (1.f);
     g.drawImage (background, getLocalBounds().toFloat());
 
+    // 2.8 : quand seul un visualiseur se redessine, l en-tete (logo, textes) n est pas recalcule
+    if (g.getClipBounds().intersects (header.expanded (2)))
+    {
     auto hb = header.toFloat();
     if (ui::venom())
     {
@@ -3759,6 +3749,7 @@ void RavennEditor::paint (juce::Graphics& g)
         g.drawText ("cpu " + String (roundToInt (cpu)) + " %", ir.removeFromTop (ir.getHeight() * 0.5f), Justification::centredRight);
         g.setColour (ui::dim);
         g.drawText ("lat " + String (latMs, 1) + " ms", ir, Justification::centredRight);
+    }
     }
     auto tag = [&] (Component& c, const String& t)
     {
@@ -4026,21 +4017,23 @@ void RavennEditor::resized()
     }
 
     // ================= PAGE 8 : GLUE
-    area ("GLUE")       = R (12, Y, 600, H);
-    area ("GLUE METER") = R (624, Y, 364, H);
+    // 2.8 : un seul panneau : quantite + mix a gauche, la reduction au centre, ratio / attaque dessous
+    area ("GLUE")       = R (12, Y, 976, H);
     {
         auto a = inner ("GLUE");
-        // 2.4b : glue simplifiee : quantite + mix, puis douceur (ratio) et vitesse (attaque). Le reste est automatique.
-        auto knobs = a.removeFromTop (a.getHeight() * 52 / 100);
-        const int w = knobs.getWidth() / 2;
-        glueAmtK.setBounds (knobs.removeFromLeft (w).reduced (px (10)));
-        glueMix.setBounds (knobs.reduced (px (10)));
-        a.removeFromTop (px (10));
-        const int rowH = juce::jmin (px (32), (a.getHeight() - px (10)) / 2 - px (16));
-        auto row = [&] (Segmented& sg) { a.removeFromTop (px (16)); sg.setBounds (a.removeFromTop (rowH)); };
+        auto bottom = a.removeFromBottom (juce::jmin (px (120), a.getHeight() * 36 / 100));
+        auto knobs = a.removeFromLeft (px (240));
+        knobs = knobs.withSizeKeepingCentre (knobs.getWidth(), px (96));
+        glueAmtK.setBounds (knobs.removeFromTop (px (44)).reduced (px (2)));
+        knobs.removeFromTop (px (8));
+        glueMix.setBounds (knobs.removeFromTop (px (44)).reduced (px (2)));
+        a.removeFromLeft (px (12));
+        glueMeter.setBounds (a);
+        bottom.removeFromTop (px (10));
+        const int rowH = juce::jmin (px (30), bottom.getHeight() / 2 - px (14));
+        auto row = [&] (Segmented& sg) { bottom.removeFromTop (px (14)); sg.setBounds (bottom.removeFromTop (rowH)); };
         row (glueRatio); row (glueAtt);
     }
-    glueMeter.setBounds (inner ("GLUE METER"));
     // ================= PAGE 2 : SATURATION & CHARACTER
     area ("MULTIBAND SATURATION") = R (12, Y, 480, H);
     area ("FATTEN")               = R (504, Y, 170, H);
@@ -4128,11 +4121,21 @@ void RavennEditor::resized()
         dsLearnBtn.setBounds (pr.removeFromLeft (pw)); pr.removeFromLeft (px (8));
         dsListen.setBounds (pr);
         a.removeFromBottom (px (6));
-        const int w = a.getWidth() / 4;
-        dsFreq.setBounds (a.removeFromLeft (w).reduced (px (2)));
-        dsFreqHi.setBounds (a.removeFromLeft (w).reduced (px (2)));
-        dsThr.setBounds (a.removeFromLeft (w).reduced (px (2)));
-        dsRange.setBounds (a.reduced (px (2)));
+        // 2.8 : facon Pro-DS : mode + bande en haut, puis 6 reglages
+        auto modes = a.removeFromTop (px (26)).withSizeKeepingCentre (px (360), px (24));
+        dsMode.setBounds (modes.removeFromLeft (px (176)));
+        modes.removeFromLeft (px (8));
+        dsBand.setBounds (modes);
+        a.removeFromTop (px (8));
+        // 2.8 : champs en grille 3 x 2 (glisser haut/bas, double-clic = defaut)
+        {
+            ValueField* f[6] = { &dsThr, &dsRange, &dsLook, &dsFreq, &dsFreqHi, &dsLink };
+            const int fh = juce::jmin (px (34), a.getHeight() / 2);
+            auto grid = a.withSizeKeepingCentre (a.getWidth(), fh * 2);
+            const int fw = grid.getWidth() / 3;
+            for (int i = 0; i < 6; ++i)
+                f[i]->setBounds (juce::Rectangle<int> (grid.getX() + (i % 3) * fw, grid.getY() + (i / 3) * fh, fw, fh).reduced (px (4), px (3)));
+        }
     }
     // ================= PAGE 3 : LIMITER & OUTPUT
     area ("LIMITER") = R (12, Y, 640, H);
@@ -4146,31 +4149,37 @@ void RavennEditor::resized()
         limTP.setBounds (pills.removeFromLeft (pills.getWidth() / 2).reduced (px (2), 0));
         limUnity.setBounds (pills.reduced (px (2), 0));
         left.removeFromBottom (px (6));
-        limGain.setBounds (left.removeFromTop (left.getHeight() / 2).reduced (px (4)));
-        limCeil.setBounds (left.reduced (px (4)));
+        // 2.8 : GAIN et CEILING en champs (glisser haut/bas)
+        left.removeFromTop (px (6));
+        limGain.setBounds (left.removeFromTop (px (40)).reduced (px (2)));
+        left.removeFromTop (px (8));
+        limCeil.setBounds (left.removeFromTop (px (40)).reduced (px (2)));
         a.removeFromLeft (px (10));
-        limView.setBounds (a.removeFromTop (px (112)));
-        a.removeFromTop (px (20));
+        // 2.8 : facon Pro-L 2 : grand affichage, puis une barre de reglages
+        limView.setBounds (a.removeFromTop (a.getHeight() - px (28) - px (14) - px (68)));
+        a.removeFromTop (px (8));
         auto top = a.removeFromTop (px (28));
         limStyle.setBounds (top.removeFromLeft (top.getWidth() / 2 + px (40)));
         top.removeFromLeft (px (10));
         dither.setBounds (top);
-        a.removeFromTop (px (6));
-        const int rh = a.getHeight() / 2, cw = a.getWidth() / 3;
-        auto r1 = a.removeFromTop (rh), r2 = a;
-        limLook.setBounds (r1.removeFromLeft (cw).reduced (px (2)));
-        limAttack.setBounds (r1.removeFromLeft (cw).reduced (px (2)));
-        limRelease.setBounds (r1.reduced (px (2)));
-        limLinkT.setBounds (r2.removeFromLeft (cw).reduced (px (2)));
-        limLinkR.setBounds (r2.removeFromLeft (cw).reduced (px (2)));
-        limSoft.setBounds (r2.reduced (px (2)));
+        a.removeFromTop (px (8));
+        {
+            ValueField* f[6] = { &limLook, &limAttack, &limRelease, &limLinkT, &limLinkR, &limSoft };
+            const int fh = juce::jmin (px (34), a.getHeight() / 2);
+            auto grid = a.removeFromTop (fh * 2);
+            const int fw = grid.getWidth() / 3;
+            for (int i = 0; i < 6; ++i)
+                f[i]->setBounds (juce::Rectangle<int> (grid.getX() + (i % 3) * fw, grid.getY() + (i / 3) * fh, fw, fh).reduced (px (3), px (3)));
+        }
     }
     {
         auto a = inner ("OUTPUT");
         a.removeFromBottom (px (62));
         os.setBounds (a.removeFromBottom (px (28)));
         a.removeFromBottom (px (22));
-        mix.setBounds (a.removeFromLeft (a.getWidth() / 2).reduced (px (6)));
+        // 2.8 : le volume de sortie (dB, centre) en grand ; le mix a cote, plus petit
+        out.setBounds (a.removeFromLeft (a.getWidth() / 2).reduced (px (6)));
+        mix.setBounds (a.removeFromTop (a.getHeight() * 42 / 100).withSizeKeepingCentre (px (110), juce::jmin (px (130), a.getHeight() * 42 / 100)));
         a = a.withSizeKeepingCentre (a.getWidth(), px (120));
         delta.setBounds (a.removeFromTop (px (34)).reduced (px (4), 0));
         a.removeFromTop (px (8));
@@ -4286,7 +4295,7 @@ void RavennEditor::resetSection (const juce::String& title)
         { "SPACE",     { "space", "spaceSize", "spaceLow" } },
         { "FATTEN",    { "fatten", "fatColor" } },
         { "SPECTRAL BALANCE", { "stabilize", "specRes", "specSpeed", "specTarget", "specCut" } },
-        { "DE-ESSER",  { "dsOn", "dsFreq", "dsFreqHi", "dsThr", "dsRange", "dsAuto", "dsListen" } },
+        { "DE-ESSER",  { "dsOn", "dsFreq", "dsFreqHi", "dsThr", "dsRange", "dsAuto", "dsListen", "dsMode", "dsBand", "dsLook", "dsLink" } },
         { "MULTIBAND SATURATION", { "satDrive1", "satDrive2", "satDrive3", "satStyle1", "satStyle2", "satStyle3", "satXLo", "satXHi", "satMix", "satSlope" } },
         { "CHARACTER", { "charType", "charAmt", "charWow", "charNoise", "analog" } },
         { "LIMITER",   { "limOn", "limGain", "limCeil", "limStyle", "limLook", "limAttack", "limRelease", "limLinkT", "limLinkR", "limTP", "limUnity", "limSoft", "dither" } },
