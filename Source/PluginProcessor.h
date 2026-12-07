@@ -168,7 +168,7 @@ private:
     bool linkWasOn = false;
 
     void processChunk (float* const* ch, const float* const* sc, int nsc, int nch, int n);
-    void updateLatency (int osIdx, int lookSamples, bool wowOn, bool specOn);
+    void updateLatency (int osIdx, int lookSamples, bool wowOn, bool specOn, int guardSamples = 0);
     void resetFilters();
     double applyDepth (double m, double amount) noexcept;
     double clipFn (double x, int shape) const noexcept;
@@ -255,6 +255,8 @@ private:
     std::array<gdsp::BandFilter, 2> clipF;
     std::array<gdsp::DCBlock, 2> dc1, dc2;
     gdsp::Limiter limiter;
+    gdsp::Limiter ceilGuard;   // 2.8.1 : garde de plafond en fin de chaine
+    int currentGuard = -1;
     gdsp::MultibandSat msat;
     gdsp::Character character;
     gdsp::Wow wow;

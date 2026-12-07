@@ -861,47 +861,7 @@ private:
     NeonKnob liquidAmt;
     Pill safeGain;
 
-    // ---- 2.3 : sensations sobres (zoom au survol, fondus, moments forts) + etiquette "a propos"
-    struct HoverFx : juce::MouseListener, private juce::Timer
-    {
-        struct Item { juce::Component::SafePointer<juce::Component> c; float cur = 1.f, target = 1.f; };
-        std::vector<Item> items;
-        void mouseEnter (const juce::MouseEvent& e) override { set (e.eventComponent, true); }
-        void mouseExit (const juce::MouseEvent& e) override  { set (e.eventComponent, false); }
-        static float amountFor (juce::Component* c)
-        {
-            if (dynamic_cast<juce::Slider*> (c) != nullptr) return 1.05f;    // potards : le bouton seul (l arc reste fixe)
-            if (dynamic_cast<juce::Button*> (c) != nullptr) return 1.008f;   // boutons, pastilles, onglets
-            return 0.f;
-        }
-        void set (juce::Component* c, bool in)
-        {
-            const float amt = amountFor (c);
-            if (amt == 0.f) return;
-            for (auto& it : items) if (it.c == c) { it.target = in ? amt : 1.f; startTimerHz (60); return; }
-            if (in) { items.push_back ({ c, 1.f, amt }); startTimerHz (60); }
-        }
-        void timerCallback() override
-        {
-            for (auto& it : items)
-            {
-                if (it.c == nullptr) { it.cur = it.target = 1.f; continue; }
-                it.cur += (it.target - it.cur) * 0.28f;
-                if (std::abs (it.target - it.cur) < 0.0015f) it.cur = it.target;
-                if (dynamic_cast<juce::Slider*> (it.c.getComponent()) != nullptr)
-                {
-                    // potard : seul le bouton grossit (le demi-cercle de valeur ne bouge pas)
-                    it.c->getProperties().set ("hz", it.cur);
-                    it.c->repaint();
-                    continue;
-                }
-                const auto b = it.c->getBounds().toFloat();
-                it.c->setTransform (it.cur == 1.f ? juce::AffineTransform() : juce::AffineTransform::scale (it.cur, it.cur, b.getCentreX(), b.getCentreY()));
-            }
-            items.erase (std::remove_if (items.begin(), items.end(), [] (const Item& i) { return i.c == nullptr || (i.cur == 1.f && i.target == 1.f); }), items.end());
-            if (items.empty()) stopTimer();
-        }
-    } hoverFx;
+    // 2.8.1 : plus de zoom au survol (potards et boutons gardent leur taille) ; etiquette "a propos"
 
     struct AboutBox : juce::Component
     {

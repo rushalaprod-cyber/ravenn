@@ -51,11 +51,12 @@ struct Limiter
     std::vector<double> avgBuf[2]; double avgSum[2] {}; int avgPos = 0;
     long long t = 0;
 
-    // Detection true peak : interpolation 4x par sinus cardinal fenetre (16 points).
+    // Detection true peak : interpolation 8x par sinus cardinal fenetre (32 points ; 2.8.1 : 7 points
+    // entre deux echantillons au lieu de 3, le pic reel est mieux vu).
     // Elle a D echantillons de retard, compenses en allongeant le retard du signal.
-    static constexpr int tpTaps = 16, tpD = 8;
+    static constexpr int tpTaps = 32, tpD = 16, tpPhases = 7, tpC = tpD - 1;   // 2.8.1 : 32 points (avant 16)
     double hist[2][tpTaps] {};
-    double tpCoef[3][tpTaps] {};
+    double tpCoef[tpPhases][tpTaps] {};
     int D = 0;
     double gRel[2] { 1, 1 }, gSlow[2] { 1, 1 };
     double relC = 0, relSlowC = 0, ceil = 1, gainLin = 1, preclip = 0, tpMargin = 1;
@@ -67,15 +68,15 @@ struct Limiter
     {
         fs = sampleRate;
         maxLen = (int) std::ceil (0.0052 * fs) + 4 + tpD;
-        for (int ph = 0; ph < 3; ++ph)
+        for (int ph = 0; ph < tpPhases; ++ph)
         {
-            const double f = 0.25 * (ph + 1);
+            const double f = (double) (ph + 1) / (double) (tpPhases + 1);
             double sum = 0;
             for (int j = 0; j < tpTaps; ++j)
             {
-                const double d = (double) j - 7.0 - f;
+                const double d = (double) (j - tpC) - f;
                 const double sinc = std::abs (d) < 1e-9 ? 1.0 : std::sin (pi * d) / (pi * d);
-                const double w = 0.5 + 0.5 * std::cos (pi * std::clamp (d / 8.5, -1.0, 1.0));
+                const double w = 0.5 + 0.5 * std::cos (pi * std::clamp (d / ((double) tpD + 0.5), -1.0, 1.0));
                 tpCoef[ph][j] = sinc * w;
                 sum += tpCoef[ph][j];
             }
@@ -108,6 +109,9 @@ struct Limiter
     static int lookFor (double fs, double lookMs) { return (int) std::lround (std::clamp (lookMs, 0.0, 5.0) * 0.001 * fs); }
     // latence totale : anticipation + retard de la detection true peak (0 si pas d'anticipation)
     static int latencyFor (double fs, double lookMs) { const int l = lookFor (fs, lookMs); return l > 0 ? l + tpD : 0; }
+    // 2.8.1 : garde de plafond en toute fin de chaine (apres OUT, MIX, Auto Gain) : 1 ms d anticipation
+    static constexpr double guardLookMs = 1.0;
+    static int guardLatency (double fs) { return latencyFor (fs, guardLookMs); }
 
     void configure (const Settings& s) noexcept
     {
@@ -136,11 +140,11 @@ struct Limiter
         cur = s;
     }
 
-    // Pic autour de l'echantillon h[7] (= x(t-8)) : lui-meme + 3 points interpoles apres lui
+    // Pic autour de l'echantillon h[tpC] (= x(t-tpD)) : lui-meme + 7 points interpoles apres lui
     inline double interPeak (const double* h) const noexcept
     {
-        double m = std::abs (h[7]);
-        for (int ph = 0; ph < 3; ++ph)
+        double m = std::abs (h[tpC]);
+        for (int ph = 0; ph < tpPhases; ++ph)
         {
             double y = 0;
             for (int j = 0; j < tpTaps; ++j) y += tpCoef[ph][j] * h[j];
@@ -167,7 +171,8 @@ struct Limiter
         }
     }
 
-    void process (double* x, int nch) noexcept
+    // amount (2.8.1) : 1 = limitation normale ; 0 = simple retard (bypass, delta), entre les deux = fondu
+    void process (double* x, int nch, double amount = 1.0) noexcept
     {
         const double softRef = ceil * 1.4;
         double req[2] { 1, 1 };
@@ -188,7 +193,7 @@ struct Limiter
                 auto* h = hist[c];
                 for (int j = 0; j < tpTaps - 1; ++j) h[j] = h[j + 1];
                 h[tpTaps - 1] = v;
-                pk = cur.truePeak ? interPeak (h) : std::abs (h[7]);
+                pk = cur.truePeak ? interPeak (h) : std::abs (h[tpC]);
             }
             else pk = std::abs (v);
             req[c] = pk > ceil ? ceil / pk : 1.0;
@@ -233,8 +238,8 @@ struct Limiter
             const double gs = std::min (1.0, avgSum[c] / (double) A);
 
             dly[c][(size_t) dPos] = x[c];
-            const double y = dly[c][(size_t) rd] * gs;
-            x[c] = std::clamp (y, -ceil, ceil);
+            const double y = dly[c][(size_t) rd] * (1.0 + amount * (gs - 1.0));
+            x[c] = amount >= 1.0 ? std::clamp (y, -ceil, ceil) : y;
             grMin = std::min (grMin, gs);
         }
         avgPos = (avgPos + 1) % A;

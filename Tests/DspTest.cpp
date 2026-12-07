@@ -397,6 +397,44 @@ int main()
         std::printf ("%-22s true peak %6.2f dBTP (plafond -1)  %s\n", "Limiteur TP", tpDb, check (tpDb <= -0.6f));
     }
 
+    // --- 2.8.1 : plafond GARANTI en sortie (garde de fin de chaine) : true peak mesure en x8,
+    //     meme avec OUT au-dessus de 0, MIX sous 100 % ou Auto Gain. Tolerance de mesure 0,02 dB.
+    {
+        auto tpOf = [] (const std::vector<float>& inter)
+        {
+            const int n = (int) inter.size() / 2;
+            juce::AudioBuffer<float> b (2, n);
+            for (int i = 0; i < n; ++i) { b.setSample (0, i, inter[(size_t) (2 * i)]); b.setSample (1, i, inter[(size_t) (2 * i + 1)]); }
+            juce::dsp::Oversampling<float> os (2, 3, juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, false);
+            os.initProcessing ((size_t) n);
+            juce::dsp::AudioBlock<float> blk (b);
+            auto up = os.processSamplesUp (blk);
+            float m = 0.f;
+            for (size_t c = 0; c < up.getNumChannels(); ++c)
+                for (size_t i = 256; i < up.getNumSamples(); ++i) m = std::max (m, std::abs (up.getSample ((int) c, (int) i)));
+            return juce::Decibels::gainToDecibels (m, -120.f);
+        };
+        struct Case { const char* name; std::vector<std::pair<const char*, float>> prm; };
+        const Case cases[] = {
+            { "defaut",       {} },
+            { "OUT +3",       { { "out", 3.f } } },
+            { "OUT +15",      { { "out", 15.f } } },
+            { "MIX 50",       { { "mix", 50.f } } },
+            { "Auto Gain",    { { "autoGain", 1.f } } },
+            { "os x1",        { { "os", 0.f } } },
+            { "dither 16",    { { "dither", 3.f } } },
+        };
+        for (const auto& cs : cases)
+        {
+            RavennProcessor p;
+            setP (p, "limGain", 12); setP (p, "limCeil", -1.0f);
+            for (const auto& kv : cs.prm) setP (p, kv.first, kv.second);
+            const auto r = run (p, 48000.0, 512, 0.9f, 4.0, true);
+            const float tp = tpOf (r.out);
+            std::printf ("Plafond garanti %-14s true peak %6.2f dBTP (plafond -1)  %s\n", cs.name, tp, check (r.finite && tp <= -0.98f));
+        }
+    }
+
     // --- Sidechain voix : creuse la prod quand la voix est presente
     {
         RavennProcessor p;

@@ -594,6 +594,7 @@ void RavennProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     lastOttTime = p.ottTime->load();
     ottFx.prepare (sampleRate, lastOttTime * 0.01);
     limiter.prepare (sampleRate);
+    ceilGuard.prepare (sampleRate);
     wow.prepare (sampleRate);
     crackle.prepare (sampleRate);
     depth3d.prepare (sampleRate);
@@ -613,12 +614,13 @@ void RavennProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     const int look = (p.limOn->load() > 0.5f && ! noLat ? gdsp::Limiter::latencyFor (sampleRate, p.limLook->load()) : 0)
                    + (p.dsOn->load() > 0.5f && ! noLat ? (int) std::lround (p.dsLook->load() * 0.001 * sampleRate) : 0);   // 2.8 : lookahead du de-esser
     currentNoLat = noLat;   // 2.3b : la latence de la stereo spectrale suit le mode des l ouverture
+    currentGuard = p.limOn->load() > 0.5f && ! noLat ? gdsp::Limiter::guardLatency (sampleRate) : 0;   // 2.8.1
     updateLatency (osIdx, look, ! noLat && p.charWow->load() > 0.f,
-                   ! noLat && (p.stabilize->load() > 0.f || p.specRes->load() > 0.f));
+                   ! noLat && (p.stabilize->load() > 0.f || p.specRes->load() > 0.f), currentGuard);
     setLatencySamples (pendingLatency.load());   // prepareToPlay : l'hote attend la latence ici
 }
 
-void RavennProcessor::updateLatency (int osIdx, int lookSamples, bool wowOn, bool specOn)
+void RavennProcessor::updateLatency (int osIdx, int lookSamples, bool wowOn, bool specOn, int guardSamples)
 {
     if (osIdx != currentOs)
     {
@@ -636,10 +638,12 @@ void RavennProcessor::updateLatency (int osIdx, int lookSamples, bool wowOn, boo
                   + (specOn ? gdsp::SpectralEngine::latencyFor (baseRate) : 0)
                   + (currentNoLat ? 0 : gdsp::StereoSpace::latency());   // 2.3b : stereo spectrale
     dryDelay.reset();
-    dryDelay.setDelay ((float) lat);
+    dryDelay.setDelay ((float) lat);   // le sec est melange AVANT la garde de plafond : sans son retard
+    ceilGuard.reset();
+    const int total = lat + guardSamples;   // 2.8.1 : la garde de plafond retarde tout (sec compris)
     // la latence est annoncee a l'hote depuis le thread de l'interface (linkTick) ou prepareToPlay :
     // jamais depuis le thread audio (certains hotes, dont FL Studio, n'aiment pas ca)
-    pendingLatency.store (lat);
+    pendingLatency.store (total);
 }
 
 void RavennProcessor::resetFilters()
@@ -658,6 +662,7 @@ void RavennProcessor::resetFilters()
     for (auto& f : dc1) f.reset();
     for (auto& f : dc2) f.reset();
     limiter.reset();
+    ceilGuard.reset();
     msat.reset();
     character.reset();
     wow.reset();
@@ -777,10 +782,13 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
     const double wowAmt = p.charWow->load() * 0.01;
     const bool wowOn = ! noLatency && wowAmt > 0.0;
     const bool specOn = ! noLatency && (p.stabilize->load() > 0.f || p.specRes->load() > 0.f);
-    if (osIdx != currentOs || lookS != currentLook || wowOn != currentWow || specOn != currentSpec || noLatency != currentNoLat)
+    const int guardS = limOn && ! noLatency ? gdsp::Limiter::guardLatency (baseRate) : 0;   // 2.8.1
+    if (osIdx != currentOs || lookS != currentLook || wowOn != currentWow || specOn != currentSpec || noLatency != currentNoLat
+        || guardS != currentGuard)
     {
         currentNoLat = noLatency;
-        updateLatency (osIdx, lookS, wowOn, specOn);
+        currentGuard = guardS;
+        updateLatency (osIdx, lookS, wowOn, specOn, guardS);
     }
     softK = 1.0 - 0.9 * p.clipKnee->load() * 0.01;
     const double osRate = baseRate * (double) (1 << currentOs);
@@ -935,6 +943,20 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
         ls.style = (int) p.limStyle->load();
         ls.truePeak = p.limTP->load() > 0.5f;
         limiter.configure (ls);
+
+        // 2.8.1 : garde de plafond (transparente, liee, 1 ms) : OUT, MIX et Auto Gain ne depassent plus le plafond
+        gdsp::Limiter::Settings gs;
+        {   // le dither (ajoute apres) ne doit pas faire depasser : marge de 2 pas de quantification
+            const int dt = juce::jlimit (0, 3, (int) p.dither->load());
+            const double q = dt == 0 ? 0.0 : std::pow (2.0, -(dt == 1 ? 23 : (dt == 2 ? 19 : 15)));
+            const double cl = std::pow (10.0, p.limCeil->load() / 20.0);
+            gs.ceilDb = 20.0 * std::log10 (std::max (1e-6, cl - 2.0 * q));
+        }
+        gs.lookMs = gdsp::Limiter::guardLookMs; gs.attackMs = gdsp::Limiter::guardLookMs; gs.releaseMs = 40.0;
+        gs.linkT = gs.linkR = 1.0;
+        gs.style = gdsp::Limiter::Transparent;
+        gs.truePeak = ls.truePeak;
+        ceilGuard.configure (gs);
     }
 
     RV_PROF (3, "automaster");
@@ -1558,6 +1580,7 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
     int sw = specWrite.load (std::memory_order_relaxed);
     const int dith = juce::jlimit (0, 3, (int) p.dither->load());
     const double lsb = dith == 0 ? 0.0 : std::pow (2.0, -(dith == 1 ? 23 : (dith == 2 ? 19 : 15)));
+    const bool guardOn = currentGuard > 0;
 
     for (int i = 0; i < n; ++i)
     {
@@ -1583,17 +1606,24 @@ void RavennProcessor::processChunk (float* const* ch, const float* const* sc, in
         const double mx = rMix.next(), og = rOut.next(), bp = rBypass.next();
         float peak = 0.f;
         double monoIn = 0, monoOut = 0;
+        double o[2] { 0.0, 0.0 };
         for (int c = 0; c < nch; ++c)
         {
             const double d = dryBuffer.getSample (c, i);
             const double w = ch[c][i] * agcGain;
-            double o = (delta ? (w - d * dlMatch) : d + mx * (w - d)) * og;
-            o = o + bp * (d - o);     // BYPASS : fondu vers le signal d'origine
+            o[c] = (delta ? (w - d * dlMatch) : d + mx * (w - d)) * og;
+            o[c] = o[c] + bp * (d - o[c]);     // BYPASS : fondu vers le signal d'origine
+            monoIn += d;
+        }
+        // 2.8.1 : garde de plafond APRES OUT / MIX / Auto Gain (sans effet en bypass et en delta)
+        if (guardOn) ceilGuard.process (o, nch, delta ? 0.0 : 1.0 - bp);
+        for (int c = 0; c < nch; ++c)
+        {
             if (lsb > 0.0 && bp < 0.5)
-                o += lsb * (ditherRng.nextDouble() - ditherRng.nextDouble());   // TPDF
-            ch[c][i] = (float) o;
+                o[c] += lsb * (ditherRng.nextDouble() - ditherRng.nextDouble());   // TPDF
+            ch[c][i] = (float) o[c];
             peak = std::max (peak, std::abs (ch[c][i]));
-            monoIn += d; monoOut += ch[c][i];
+            monoOut += ch[c][i];
         }
         stereoL[(size_t) sw] = ch[0][i];
         stereoR[(size_t) sw] = nch > 1 ? ch[1][i] : ch[0][i];
@@ -1945,7 +1975,7 @@ void RavennProcessor::autoMasterTick()
 void RavennProcessor::applyAutoMaster()
 {
     const auto& st = amStats;
-    const double nS = (double) juce::jmax<long long> (1, st.n);
+    const double nS = (double) std::max<long long> (1, st.n);
     const int idx = juce::jlimit (0, numTargets - 1, (int) p.amTarget->load());
     const auto r = getRefInfo();
     const bool useRef = idx == refTargetIdx && r.valid;
@@ -2306,7 +2336,7 @@ std::vector<RavennProcessor::Change> RavennProcessor::getLastChanges() const
 void RavennProcessor::applyAutoStem()
 {
     const auto& st = amStats;
-    const double nS = (double) juce::jmax<long long> (1, st.n);
+    const double nS = (double) std::max<long long> (1, st.n);
     amInLufs = (float) toLufs (st.kSum / nS);
     const double peakDb = 20.0 * std::log10 (std::max (st.peak, 1e-9));
     const double plr = peakDb - amInLufs;

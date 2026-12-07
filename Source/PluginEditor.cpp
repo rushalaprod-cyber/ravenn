@@ -150,8 +150,7 @@ void RavennLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
         float zero = 0.f;
         if (slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0) zero = (float) slider.valueToProportionOfLength (0.0);
         if (slider.getProperties().contains ("zeroAt")) zero = (float) slider.valueToProportionOfLength ((double) slider.getProperties()["zeroAt"]);   // 2.8 : neutre au milieu (ex. largeur 100 %)
-        ui::drawVenomKnob (g, b, pos, zero, startAngle, endAngle, ui::violet, slider.isMouseButtonDown() ? 1.f : (slider.isMouseOver() ? 0.35f : 0.f),
-                           (float) (double) slider.getProperties().getWithDefault ("hz", 1.0));
+        ui::drawVenomKnob (g, b, pos, zero, startAngle, endAngle, ui::violet, slider.isMouseButtonDown() ? 1.f : (slider.isMouseOver() ? 0.35f : 0.f));
         return;
     }
     if (ui::appearance.knobStyle == 3)
@@ -3145,7 +3144,6 @@ RavennEditor::RavennEditor (RavennProcessor& p)
     // 2.3 : undo / redo = fleches dessinees
     undoBtn.setButtonText ({}); undoBtn.getProperties().set ("icon", "undo");
     redoBtn.setButtonText ({}); redoBtn.getProperties().set ("icon", "redo");
-    addMouseListener (&hoverFx, true);
     addChildComponent (about);
 
     setPage (ui::venom() ? homePage : 0);
@@ -3169,7 +3167,6 @@ RavennEditor::RavennEditor (RavennProcessor& p)
 
 RavennEditor::~RavennEditor()
 {
-    removeMouseListener (&hoverFx);
     setLookAndFeel (nullptr);
 }
 
