@@ -73,17 +73,33 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
     using namespace juce;
     std::vector<std::unique_ptr<RangedAudioParameter>> v;
 
+    // 2.8.2 : parametres historiques sans effet sur le son. Ils restent declares (memes id) pour
+    // relire les anciens projets et presets, mais ne sont plus proposes a l automation du DAW.
+    auto automatable = [] (const String& id)
+    {
+        static const StringArray legacy { "delta", "space", "spaceSize", "spaceLow", "wingsBand",
+                                          "depth3dHi", "depth3dQ", "mbKnee", "mbSlope" };
+        static const StringArray legacyPrefix { "mbThr", "mbRatio", "mbAtt", "mbRel", "mbGain", "mbSolo", "mbByp",
+                                                "dynFreq", "dynQ", "dynThr", "dynRange" };
+        if (legacy.contains (id)) return false;
+        for (auto& pre : legacyPrefix)
+            if (id.startsWith (pre) && id.substring (pre.length()).containsOnly ("0123456789") && id.length() > pre.length())
+                return false;
+        return true;
+    };
+    auto fAttr = [&] (const String& id) { return AudioParameterFloatAttributes().withAutomatable (automatable (id)); };
+
     auto dB = [&] (const char* id, const char* name, float lo, float hi, float def)
     {
         v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name,
                          NormalisableRange<float> (lo, hi, 0.1f), def,
-                         AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withLabel ("dB")));
+                         fAttr (id).withStringFromValueFunction (dbText).withLabel ("dB")));
     };
     auto pct = [&] (const char* id, const char* name, float hi, float def)
     {
         v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name,
                          NormalisableRange<float> (0.f, hi, 0.1f), def,
-                         AudioParameterFloatAttributes().withStringFromValueFunction (pctText).withLabel ("%")));
+                         fAttr (id).withStringFromValueFunction (pctText).withLabel ("%")));
     };
     // 2.8 : potards de l accueil progressifs : le milieu de la course = "centre" % (plus fin au debut)
     auto pctSkew = [&] (const char* id, const char* name, float centre, float def)
@@ -91,36 +107,38 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
         NormalisableRange<float> r (0.f, 100.f, 0.1f);
         r.setSkewForCentre (centre);
         v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, r, def,
-                         AudioParameterFloatAttributes().withStringFromValueFunction (pctText).withLabel ("%")));
+                         fAttr (id).withStringFromValueFunction (pctText).withLabel ("%")));
     };
     auto hz = [&] (const char* id, const char* name, float lo, float hi, float centre, float def)
     {
         NormalisableRange<float> r (lo, hi, 1.f);
         r.setSkewForCentre (centre);
         v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, r, def,
-                         AudioParameterFloatAttributes().withStringFromValueFunction (hzText).withLabel ("Hz")));
+                         fAttr (id).withStringFromValueFunction (hzText).withLabel ("Hz")));
     };
     auto ms = [&] (const char* id, const char* name, float lo, float hi, float centre, float def)
     {
         NormalisableRange<float> r (lo, hi, 0.01f);
         r.setSkewForCentre (centre);
         v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, r, def,
-                         AudioParameterFloatAttributes().withStringFromValueFunction (msText).withLabel ("ms")));
+                         fAttr (id).withStringFromValueFunction (msText).withLabel ("ms")));
     };
     auto choice = [&] (const char* id, const char* name, StringArray items, int def)
     {
-        v.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id, 1 }, name, items, def));
+        v.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id, 1 }, name, items, def,
+                         AudioParameterChoiceAttributes().withAutomatable (automatable (id))));
     };
     auto toggle = [&] (const char* id, const char* name, bool def)
     {
-        v.push_back (std::make_unique<AudioParameterBool> (ParameterID { id, 1 }, name, def));
+        v.push_back (std::make_unique<AudioParameterBool> (ParameterID { id, 1 }, name, def,
+                         AudioParameterBoolAttributes().withAutomatable (automatable (id))));
     };
 
     // vitesses : on affiche SLOW / FAST plutot qu'un pourcentage trompeur
     auto speedParam = [&] (const char* id, const char* name, float def, bool fastFirst)
     {
         v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, NormalisableRange<float> (0.f, 100.f, 0.1f), def,
-            AudioParameterFloatAttributes().withStringFromValueFunction ([fastFirst] (float x, int)
+            fAttr (id).withStringFromValueFunction ([fastFirst] (float x, int)
             {
                 const float s = fastFirst ? 100.f - x : x;        // s : 0 = lent, 100 = rapide
                 const char* w = s < 15.f ? "VERY SLOW" : s < 40.f ? "SLOW" : s < 60.f ? "MEDIUM" : s < 85.f ? "FAST" : "VERY FAST";
@@ -251,7 +269,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
     pct ("dsLink",  "De-esser Stereo Link", 100.f, 100.f);
     v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "voiceQ", 1 }, "Voice Q", NormalisableRange<float> (0.3f, 4.f, 0.01f, 0.5f), 0.9f));
     hz  ("depth3dHi", "3D High Cut", 2000.f, 20000.f, 8000.f, 20000.f);
-    v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "depth3dQ", 1 }, "3D Q", NormalisableRange<float> (0.3f, 2.f, 0.01f), 0.6f));
+    v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "depth3dQ", 1 }, "3D Q", NormalisableRange<float> (0.3f, 2.f, 0.01f), 0.6f, fAttr ("depth3dQ")));
     toggle ("glueOn", "Glue", false);
     dB  ("glueThr", "Glue Threshold", -40.f, 0.f, 0.f);
     choice ("glueRatio", "Glue Ratio", { "1.5:1", "2:1", "4:1", "10:1" }, 1);
@@ -307,30 +325,30 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
         const String n (b);
         v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "mbThr" + n, 1 }, "MB" + n + " Threshold",
                          NormalisableRange<float> (-60.f, 0.f, 0.1f), -18.f,
-                         AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withLabel ("dB")));
+                         fAttr ("mbThr" + n).withStringFromValueFunction (dbText).withLabel ("dB")));
         {
             NormalisableRange<float> r (1.f, 20.f, 0.01f);
             r.setSkewForCentre (4.f);
             v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "mbRatio" + n, 1 }, "MB" + n + " Ratio", r, 2.5f,
-                             AudioParameterFloatAttributes().withStringFromValueFunction ([] (float x, int) { return String (x, x < 10.f ? 1 : 0) + ":1"; })));
+                             fAttr ("mbRatio" + n).withStringFromValueFunction ([] (float x, int) { return String (x, x < 10.f ? 1 : 0) + ":1"; })));
         }
         {
             NormalisableRange<float> r (0.1f, 200.f, 0.01f);
             r.setSkewForCentre (15.f);
             v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "mbAtt" + n, 1 }, "MB" + n + " Attack", r, b == 1 ? 25.f : 10.f,
-                             AudioParameterFloatAttributes().withStringFromValueFunction (msText).withLabel ("ms")));
+                             fAttr ("mbAtt" + n).withStringFromValueFunction (msText).withLabel ("ms")));
         }
         {
             NormalisableRange<float> r (10.f, 2000.f, 0.1f);
             r.setSkewForCentre (150.f);
             v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "mbRel" + n, 1 }, "MB" + n + " Release", r, b == 1 ? 200.f : 120.f,
-                             AudioParameterFloatAttributes().withStringFromValueFunction (msText).withLabel ("ms")));
+                             fAttr ("mbRel" + n).withStringFromValueFunction (msText).withLabel ("ms")));
         }
         v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "mbGain" + n, 1 }, "MB" + n + " Gain",
                          NormalisableRange<float> (-12.f, 12.f, 0.1f), 0.f,
-                         AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withLabel ("dB")));
-        v.push_back (std::make_unique<AudioParameterBool> (ParameterID { "mbSolo" + n, 1 }, "MB" + n + " Solo", false));
-        v.push_back (std::make_unique<AudioParameterBool> (ParameterID { "mbByp" + n, 1 }, "MB" + n + " Bypass", false));
+                         fAttr ("mbGain" + n).withStringFromValueFunction (dbText).withLabel ("dB")));
+        v.push_back (std::make_unique<AudioParameterBool> (ParameterID { "mbSolo" + n, 1 }, "MB" + n + " Solo", false, AudioParameterBoolAttributes().withAutomatable (false)));
+        v.push_back (std::make_unique<AudioParameterBool> (ParameterID { "mbByp" + n, 1 }, "MB" + n + " Bypass", false, AudioParameterBoolAttributes().withAutomatable (false)));
     }
     for (int b = 1; b <= 2; ++b)
     {
@@ -339,16 +357,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
             NormalisableRange<float> r (30.f, 16000.f, 1.f);
             r.setSkewForCentre (1000.f);
             v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dynFreq" + n, 1 }, "Dyn" + n + " Freq", r, b == 1 ? 250.f : 3500.f,
-                             AudioParameterFloatAttributes().withStringFromValueFunction (hzText).withLabel ("Hz")));
+                             fAttr ("dynFreq" + n).withStringFromValueFunction (hzText).withLabel ("Hz")));
         }
         v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dynQ" + n, 1 }, "Dyn" + n + " Q",
-                         NormalisableRange<float> (0.3f, 8.f, 0.01f, 0.5f), 1.2f));
+                         NormalisableRange<float> (0.3f, 8.f, 0.01f, 0.5f), 1.2f, fAttr ("dynQ" + n)));
         v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dynThr" + n, 1 }, "Dyn" + n + " Threshold",
                          NormalisableRange<float> (-60.f, 0.f, 0.1f), -30.f,
-                         AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withLabel ("dB")));
+                         fAttr ("dynThr" + n).withStringFromValueFunction (dbText).withLabel ("dB")));
         v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dynRange" + n, 1 }, "Dyn" + n + " Range",
                          NormalisableRange<float> (-12.f, 12.f, 0.1f), 0.f,
-                         AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withLabel ("dB")));
+                         fAttr ("dynRange" + n).withStringFromValueFunction (dbText).withLabel ("dB")));
     }
 
     // 2.3 : multibande a bandes libres (8 bandes, facon Pro-MB). Remplace l'ancien 4 bandes + EQ dynamique
@@ -364,16 +382,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout RavennProcessor::createLayou
             NormalisableRange<float> r (0.2f, 5.f, 0.01f);
             r.setSkewForCentre (1.5f);
             v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { I ("pmbWidth"), 1 }, M ("Width"), r, 1.5f,
-                             AudioParameterFloatAttributes().withStringFromValueFunction ([] (float x, int) { return String (x, 2) + " oct"; })));
+                             fAttr (I ("pmbWidth")).withStringFromValueFunction ([] (float x, int) { return String (x, 2) + " oct"; })));
         }
         v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { I ("pmbThr"), 1 }, M ("Threshold"),
                          NormalisableRange<float> (-60.f, 0.f, 0.1f), -24.f,
-                         AudioParameterFloatAttributes().withStringFromValueFunction (dbText).withLabel ("dB")));
+                         fAttr (I ("pmbThr")).withStringFromValueFunction (dbText).withLabel ("dB")));
         {
             NormalisableRange<float> r (1.f, 20.f, 0.01f);
             r.setSkewForCentre (4.f);
             v.push_back (std::make_unique<AudioParameterFloat> (ParameterID { I ("pmbRatio"), 1 }, M ("Ratio"), r, 3.f,
-                             AudioParameterFloatAttributes().withStringFromValueFunction ([] (float x, int) { return String (x, x < 10.f ? 1 : 0) + ":1"; })));
+                             fAttr (I ("pmbRatio")).withStringFromValueFunction ([] (float x, int) { return String (x, x < 10.f ? 1 : 0) + ":1"; })));
         }
         dB     (I ("pmbRange").toRawUTF8(), M ("Range").toRawUTF8(), 0.f, 30.f, 12.f);
         choice (I ("pmbMode").toRawUTF8(),  M ("Mode").toRawUTF8(), { "compress", "expand", "boost", "lift" }, 0);
@@ -2308,6 +2326,7 @@ void RavennProcessor::buildMatchSlots()
             }
         return st;
     };
+    const juce::ScopedLock sl (abLock);
     abState[0] = preMatch.createCopy();   // A : ton reglage d'avant
     abState[1] = mixState (0.5);          // B : leger
     abState[3] = mixState (1.4);          // D : pousse
@@ -2588,18 +2607,21 @@ void RavennProcessor::switchAB() { selectSlot ((abSlot + 1) % 4); }
 
 void RavennProcessor::copySlotTo (int dest)
 {
+    const juce::ScopedLock sl (abLock);
     if (dest < 0 || dest > 3 || dest == abSlot) return;
     abState[(size_t) dest] = apvts.copyState();
 }
 
 bool RavennProcessor::slotHasState (int slot) const
 {
+    const juce::ScopedLock sl (abLock);
     return slot == abSlot || (slot >= 0 && slot < 4 && abState[(size_t) slot].isValid());
 }
 
 void RavennProcessor::selectSlot (int slot)
 {
     slot = juce::jlimit (0, 3, slot);
+    const juce::ScopedLock sl (abLock);
     if (slot == abSlot) return;
     abState[(size_t) abSlot] = apvts.copyState();
     abSlot = slot;
@@ -2609,6 +2631,7 @@ void RavennProcessor::selectSlot (int slot)
 
 void RavennProcessor::copyToOtherSlot()
 {
+    const juce::ScopedLock sl (abLock);
     abState[(size_t) ((abSlot + 1) % 4)] = apvts.copyState();
 }
 
@@ -2621,6 +2644,22 @@ void RavennProcessor::getStateInformation (juce::MemoryBlock& destData)
     for (auto& v : matchGains) g.add (juce::String (v.load(), 2));
     state.setProperty ("matchEq", g.joinIntoString (","), nullptr);
     state.setProperty ("refPath", getRefInfo().path, nullptr);
+    // 2.8.2 : slots A/B/C/D enregistres dans le projet. Le slot actif est l etat lui-meme ;
+    // les autres sont ranges dans un enfant "AB" (ignore par les versions precedentes).
+    juce::ValueTree ab ("AB");
+    const juce::ScopedLock sl (abLock);
+    ab.setProperty ("cur", abSlot, nullptr);
+    for (int k = 0; k < 4; ++k)
+        if (k != abSlot && abState[(size_t) k].isValid())
+        {
+            auto s = abState[(size_t) k].createCopy();
+            s.setProperty ("iv2", 1, nullptr);   // deja au format actuel : pas de conversion au chargement
+            juce::ValueTree slot ("slot");
+            slot.setProperty ("i", k, nullptr);
+            slot.appendChild (s, nullptr);
+            ab.appendChild (slot, nullptr);
+        }
+    state.appendChild (ab, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -2635,6 +2674,24 @@ void RavennProcessor::setStateInformation (const void* data, int sizeInBytes)
             autoInPending = false;
             if (aiState.load() == 1) aiState.store (0);
             auto tree = juce::ValueTree::fromXml (*xml);
+            // 2.8.2 : slots A/B/C/D. Un projet d avant 2.8.2 n a pas d enfant "AB" :
+            // les slots restent comme avant (comportement inchange).
+            const auto ab = tree.getChildWithName ("AB");
+            if (ab.isValid())
+            {
+                tree.removeChild (ab, nullptr);   // ne doit pas entrer dans l etat des parametres
+                const juce::ScopedLock sl (abLock);
+                for (auto& s : abState) s = {};
+                abSlot = juce::jlimit (0, 3, (int) ab.getProperty ("cur", 0));
+                for (auto slot : ab)
+                {
+                    const int k = (int) slot.getProperty ("i", -1);
+                    if (k < 0 || k > 3 || k == abSlot || slot.getNumChildren() == 0) continue;
+                    auto s = slot.getChild (0).createCopy();
+                    withNeutralIntensity (s);
+                    abState[(size_t) k] = s;
+                }
+            }
             withNeutralIntensity (tree);   // etat d avant 2.2 : INTENSITY neutre (50)
             apvts.replaceState (tree);
             const auto name = apvts.state.getProperty ("preset").toString();

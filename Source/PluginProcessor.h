@@ -316,6 +316,8 @@ private:
 
     std::array<juce::ValueTree, 4> abState;
     int abSlot = 0;
+    // 2.8.2 : certains DAW sauvegardent depuis un autre fil que l interface (jamais pris dans processBlock)
+    juce::CriticalSection abLock;
 
     // ---- Reference
     mutable juce::SpinLock refLock;

@@ -31,7 +31,10 @@ jobs:
           path: packaging/windows/output/*.exe
 
   macos:
-    runs-on: macos-latest
+    # 2.8.2 : les machines Mac arm64 de GitHub sont saturees (job "not acquired by Runner" puis
+    # annule, 7 dec. 2026). Machine Intel : le binaire reste universel (arm64 + x86_64), mais seule
+    # la partie x86_64 est executee ici (tests, auval).
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v5
 

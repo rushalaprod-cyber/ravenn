@@ -23,10 +23,11 @@ Interface en 5 pages : **CORE**, **TONE & SPACE**, **SATURATION & CHARACTER**, *
 8. **LIMITER** : brickwall à anticipation, true peak (interpolation 4x), relâchement adaptatif,
    9 styles (Transparent, Punchy, Dynamic, Allround, Aggressive, Modern, Bus, Safe, Stealth),
    Gain, Ceiling, Lookahead, Attack, Release, Link transitoires / relâchement, Soft Clip, Unity, Dither.
-9. **AUTO GAIN**, **MIX**, **DELTA**, **OUT**, **BYPASS**.
+9. **AUTO GAIN**, **MIX**, **OUT**, **BYPASS**.
 
-**DELTA** : écoute uniquement la différence entre le son traité et l'original, ramenés au même volume :
-ce que ravenn ajoute (grain, harmoniques, air) ou retire (pics). Le spectre affiche alors cette différence.
+**DELTA** (écoute de la seule différence traité / original) est retiré depuis la 2.6 : il n'agit plus sur le son
+ni sur l'affichage. Le paramètre existe encore pour que les anciens projets s'ouvrent, mais il n'est plus
+proposé à l'automation (2.8.2).
 
 **FATTEN** (compression écrasante + saturation, COLOR sombre/brillant), **IMAGER 3 bandes**, **STABILIZER** (EQ dynamique vers un équilibre de master moderne ou celui de la référence), **VOICE FOCUS** (fait ressortir la voix d'un mix, sans sidechain).
 

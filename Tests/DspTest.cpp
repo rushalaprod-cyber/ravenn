@@ -1,5 +1,5 @@
 // Tests hors DAW de ravenn : stabilite, plafond 0 dBFS, latence, alignement
-// Mix/Delta, audibilite de Mouth/Mask, mode No Latency, auto master,
+// Mix, audibilite de Mouth/Mask, mode No Latency, auto master,
 // et capture de l'interface en PNG.
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
@@ -414,7 +414,8 @@ int main()
         std::printf ("%-22s difference %6.1f dB  %s\n", "Bypass = original", d, check (d < -90.f));
     }
 
-    // --- Delta : alignement du sec en x1 / x2 / x8
+    // --- Niveau de sortie identique en x1 / x2 / x8. (Ancien test "Delta alignement" : DELTA est
+    //     retire depuis 2.6, le parametre ne fait plus rien ; ce test ne verifie donc plus DELTA.)
     {
         float res[3] {};
         const int osv[3] = { 0, 1, 3 };
@@ -425,7 +426,7 @@ int main()
             res[k] = juce::Decibels::gainToDecibels (run (p, 44100.0, 333, 0.5f).peak, -120.f);
         }
         const bool ok = std::abs (res[0] - res[1]) < 3.f && std::abs (res[0] - res[2]) < 3.f;
-        std::printf ("%-22s x1 %6.1f  x2 %6.1f  x8 %6.1f  %s\n", "Delta alignement", res[0], res[1], res[2], check (ok));
+        std::printf ("%-22s x1 %6.1f  x2 %6.1f  x8 %6.1f  %s\n", "Sortie x1/x2/x8", res[0], res[1], res[2], check (ok));
     }
 
     // --- Limiteur : plafond respecte en true peak (mesure 4x) avec +18 dB
@@ -808,6 +809,85 @@ int main()
         p.selectSlot (2);
         const float c0 = p.apvts.getRawParameterValue ("talon")->load();
         std::printf ("%-22s A=%.0f C=%.0f  %s\n", "Slots A/B/C/D", a0, c0, check (std::abs (a0 - 10.f) < 0.5f && std::abs (c0 - 30.f) < 0.5f));
+    }
+
+    // --- 2.8.2 : slots A/B/C/D enregistres dans le projet, et anciens projets toujours lisibles
+    {
+        auto val = [] (RavennProcessor& q, const char* id) { return q.apvts.getRawParameterValue (id)->load(); };
+        RavennProcessor p;
+        setP (p, "talon", 10); setP (p, "limStyle", 2);                     // A
+        p.selectSlot (1); setP (p, "talon", 20); setP (p, "limStyle", 4);   // B (restera actif)
+        p.selectSlot (2); setP (p, "talon", 30); setP (p, "limStyle", 6);   // C
+        p.selectSlot (1);                                                    // D jamais utilise
+        juce::MemoryBlock mb; p.getStateInformation (mb);
+
+        RavennProcessor q;   // reouverture du projet
+        q.setStateInformation (mb.getData(), (int) mb.getSize());
+        const int cur = q.getABSlot();
+        const float b = val (q, "talon"), bs = val (q, "limStyle");
+        const bool filled = q.slotHasState (0) && q.slotHasState (2) && ! q.slotHasState (3);
+        const bool clean = ! q.apvts.state.getChildWithName ("AB").isValid();   // pas d enfant AB dans les parametres
+        q.selectSlot (0); const float a = val (q, "talon"), as = val (q, "limStyle");
+        q.selectSlot (2); const float c = val (q, "talon"), cs = val (q, "limStyle");
+        const bool ok1 = cur == 1 && filled && clean && std::abs (b - 20.f) < 0.5f && bs == 4.f
+                         && std::abs (a - 10.f) < 0.5f && as == 2.f && std::abs (c - 30.f) < 0.5f && cs == 6.f;
+        std::printf ("%-22s actif %c, A=%.0f/%.0f B=%.0f/%.0f C=%.0f/%.0f, D vide %s  %s\n", "Slots apres reouverture",
+                     'A' + cur, a, as, b, bs, c, cs, q.slotHasState (3) ? "NON" : "oui", check (ok1));
+
+        // sauver / recharger deux fois : pas d imbrication, memes valeurs
+        juce::MemoryBlock mb2; q.getStateInformation (mb2);
+        RavennProcessor r; r.setStateInformation (mb2.getData(), (int) mb2.getSize());
+        juce::MemoryBlock mb3; r.getStateInformation (mb3);
+        auto x3 = juce::AudioProcessor::getXmlFromBinary (mb3.getData(), (int) mb3.getSize());
+        int nAB = 0; bool nested = false;
+        if (x3) for (auto* e : x3->getChildWithTagNameIterator ("AB"))
+        { ++nAB; for (auto* s : e->getChildIterator()) if (auto* t = s->getFirstChildElement()) nested |= t->getChildByName ("AB") != nullptr; }
+        r.selectSlot (0); const float ra = val (r, "talon");
+        const bool ok2 = nAB == 1 && ! nested && r.getABSlot() == 0 && std::abs (ra - 10.f) < 0.5f;
+        std::printf ("%-22s 1 seul bloc AB %s, pas d imbrication %s, A=%.0f  %s\n", "Slots 2e sauvegarde",
+                     nAB == 1 ? "oui" : "NON", nested ? "NON" : "oui", ra, check (ok2));
+
+        // projet d avant 2.8.2 (sans bloc AB) : reglages restaures, slots vides, slot A actif
+        auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+        if (xml) if (auto* e = xml->getChildByName ("AB")) xml->removeChildElement (e, true);
+        juce::MemoryBlock old; if (xml) juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        RavennProcessor o; o.setStateInformation (old.getData(), (int) old.getSize());
+        const bool ok3 = xml != nullptr && o.getABSlot() == 0 && std::abs (val (o, "talon") - 20.f) < 0.5f && val (o, "limStyle") == 4.f
+                         && ! o.slotHasState (1) && ! o.slotHasState (2) && ! o.slotHasState (3);
+        std::printf ("%-22s reglage B relu (talon %.0f), slots vides, slot A actif  %s\n", "Ancien projet sans AB", val (o, "talon"), check (ok3));
+    }
+
+    // --- 2.8.2 : parametres historiques gardes (anciens projets) mais retires de l automation
+    {
+        juce::StringArray expected { "delta", "space", "spaceSize", "spaceLow", "wingsBand", "depth3dHi", "depth3dQ", "mbKnee", "mbSlope" };
+        for (int b = 1; b <= 4; ++b)
+            for (auto* pre : { "mbThr", "mbRatio", "mbAtt", "mbRel", "mbGain", "mbSolo", "mbByp" }) expected.add (pre + juce::String (b));
+        for (int b = 1; b <= 2; ++b)
+            for (auto* pre : { "dynFreq", "dynQ", "dynThr", "dynRange" }) expected.add (pre + juce::String (b));
+        RavennProcessor p;
+        int total = 0, hidden = 0; juce::StringArray wrong;
+        for (auto* prm : p.getParameters())
+            if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
+            {
+                ++total;
+                const bool shouldHide = expected.contains (r->getParameterID());
+                if (! r->isAutomatable()) ++hidden;
+                if (r->isAutomatable() == shouldHide) wrong.add (r->getParameterID());
+            }
+        bool allExist = true;
+        for (auto& id : expected) allExist = allExist && p.apvts.getParameter (id) != nullptr;
+        std::printf ("%-22s %d parametres, %d hors automation (attendu %d)%s  %s\n", "Params historiques", total, hidden, expected.size(),
+                     wrong.isEmpty() ? "" : (" ; mal classes : " + wrong.joinIntoString (" ")).toRawUTF8(), check (wrong.isEmpty() && allExist && hidden == expected.size()));
+
+        // un projet qui contient ces parametres se relit toujours a l identique
+        setP (p, "mbThr2", -31.f); setP (p, "dynRange1", 4.f); setP (p, "wingsBand", 2.f); setP (p, "spaceSize", 70.f);
+        juce::MemoryBlock mb; p.getStateInformation (mb);
+        RavennProcessor q; q.setStateInformation (mb.getData(), (int) mb.getSize());
+        auto v = [&] (const char* id) { return q.apvts.getRawParameterValue (id)->load(); };
+        const bool same = std::abs (v ("mbThr2") + 31.f) < 0.05f && std::abs (v ("dynRange1") - 4.f) < 0.05f
+                          && v ("wingsBand") == 2.f && std::abs (v ("spaceSize") - 70.f) < 0.05f;
+        std::printf ("%-22s mbThr2 %.1f dynRange1 %.1f wingsBand %.0f spaceSize %.0f  %s\n", "Params historiques relus",
+                     v ("mbThr2"), v ("dynRange1"), v ("wingsBand"), v ("spaceSize"), check (same));
     }
 
     // --- RESET : tout revient par defaut, UNDO annule, REDO refait

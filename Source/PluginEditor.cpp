@@ -842,7 +842,9 @@ void Spectrum::paint (juce::Graphics& g)
         return pth;
     };
 
-    const bool deltaOn = proc.apvts.getRawParameterValue ("delta")->load() > 0.5f;
+    // 2.6 : DELTA retire du son. 2.8.2 : l affichage suit (un ancien projet enregistre avec DELTA
+    // actif n affiche plus "DELTA" alors qu on entend le son normal).
+    const bool deltaOn = false;
     // Onglet MULTIBAND (a la maniere de Pro-MB) : bandes, coupures deplacables,
     // un point par bande (hauteur = seuil, molette = ratio, double-clic = bypass),
     // points d'EQ dynamique (double-clic dans le vide = nouveau point).
@@ -2564,10 +2566,11 @@ void PresetBrowser::paint (juce::Graphics& g)
 //==============================================================================
 namespace
 {
-    const char* const helpDelta =
-        "DELTA : n'écoute que la différence entre le son traité et l'original, ramenés au même volume. "
-        "Tu entends exactement ce que ravenn ajoute (grain, harmoniques, air) ou retire (pics écrasés). "
-        "Presque rien = traitement subtil.";
+    // 2.8.2 : DELTA est retire depuis la 2.6 ; l aide de la sortie decrit ce qui agit vraiment
+    const char* const helpOutput =
+        "MIX dose le traitement (0 % = son d'origine), AUTO GAIN compense le volume pour comparer honnêtement "
+        "avec le bypass, OUTPUT règle le volume final.";
+    const char* const helpDelta = "DELTA : retiré depuis la version 2.6, sans effet sur le son.";
 }
 
 namespace
@@ -3103,7 +3106,7 @@ RavennEditor::RavennEditor (RavennProcessor& p)
         { "MULTIBAND SATURATION",  ui::red,    2, {}, ui::en ("Saturation 3 bandes, un style par bande. Le volume reste à peu près stable quand tu pousses le drive.") },
         { "CHARACTER",             ui::amber,  2, {}, ui::en ("Bandes, consoles, transfo, vinyle. Le bruit n'existe que si tu montes CRACKLE.") },
         { "LIMITER",               ui::cyan,   3, {}, ui::en ("Brickwall à anticipation, true peak, relâchement adaptatif.") },
-        { "OUTPUT",                ui::cyan,   3, {}, ui::en (helpDelta) },
+        { "OUTPUT",                ui::cyan,   3, {}, ui::en (helpOutput) },
         { "VOICE SIDECHAIN",       ui::red,   4, {},
           ui::en ("Envoie ta piste voix dans l'entrée sidechain de ravenn (sur la prod). La prod se creuse en temps réel "
               "sur les fréquences où la voix chante (250 Hz à 8 kHz), comme un ducking fréquentiel.") },
