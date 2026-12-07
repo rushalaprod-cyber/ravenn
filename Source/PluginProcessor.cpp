@@ -537,9 +537,9 @@ void RavennProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     for (int c = 0; c < 2; ++c)
     {
         for (auto* f : { &amShelf[(size_t) c], &amOutShelf[(size_t) c] })
-            f->highShelf (sampleRate, 1681.974450955533, 0.7071752369554196, 3.999843853973347);
+            f->kWeightShelf (sampleRate);
         for (auto* f : { &amHp[(size_t) c], &amOutHp[(size_t) c] })
-            f->highpass (sampleRate, 38.13547087602444, 0.5003270373238773);
+            f->kWeightHighpass (sampleRate);
     }
     static constexpr double bLo[5] = { 30.0, 120.0, 500.0, 4000.0, 12000.0 };
     static constexpr double bHi[5] = { 120.0, 500.0, 4000.0, 12000.0, 0.0 };
@@ -578,8 +578,8 @@ void RavennProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     mbInMs = mbOutMs = 0; mbAg = 1.0;
     for (int c = 0; c < 2; ++c)
     {
-        ltShelf[(size_t) c].highShelf (sampleRate, 1681.974450955533, 0.7071752369554196, 3.999843853973347);
-        ltHp[(size_t) c].highpass (sampleRate, 38.13547087602444, 0.5003270373238773);
+        ltShelf[(size_t) c].kWeightShelf (sampleRate);
+        ltHp[(size_t) c].kWeightHighpass (sampleRate);
     }
     ltBlock = juce::jmax (1, (int) (0.1 * sampleRate));
     ltBlocks.assign (300, 0.0);

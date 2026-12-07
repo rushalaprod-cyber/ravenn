@@ -74,6 +74,26 @@ struct Biquad
              (A + 1) + (A - 1) * c - sq);
     }
 
+    // 2.8.2 : ponderation K de la norme ITU-R BS.1770 (etage 1 = plateau, etage 2 = passe-haut RLB).
+    // Formules exactes pour toute frequence d echantillonnage (parametres analogiques derives des
+    // coefficients 48 kHz de la norme). L ancien calcul passait par highShelf() "cookbook", dont la
+    // courbe n est pas celle de la norme : +0,43 dB a 1 kHz au lieu de +0,69 dB (mesure LUFS -0,26 LU).
+    void kWeightShelf (double fs) noexcept
+    {
+        const double f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
+        const double K = std::tan (pi * f0 / fs), Vh = std::pow (10.0, G / 20.0), Vb = std::pow (Vh, 0.4996667741545416);
+        set (Vh + Vb * K / Q + K * K, 2.0 * (K * K - Vh), Vh - Vb * K / Q + K * K,
+             1.0 + K / Q + K * K, 2.0 * (K * K - 1.0), 1.0 - K / Q + K * K);
+    }
+    void kWeightHighpass (double fs) noexcept
+    {
+        const double f0 = 38.13547087602444, Q = 0.5003270373238773;
+        const double K = std::tan (pi * f0 / fs);
+        const double a0 = 1.0 + K / Q + K * K;
+        // numerateur 1, -2, 1 (non normalise, comme dans la norme)
+        set (a0, -2.0 * a0, a0, a0, 2.0 * (K * K - 1.0), 1.0 - K / Q + K * K);
+    }
+
     void highShelf (double fs, double f, double q, double gainDb) noexcept
     {
         const double A = std::pow (10.0, gainDb / 40.0);
@@ -461,8 +481,8 @@ public:
     void prepare (double fs, int nch)
     {
         numCh = std::clamp (nch, 1, 2);
-        for (auto& f : shelf) f.highShelf (fs, 1681.974450955533, 0.7071752369554196, 3.999843853973347);
-        for (auto& f : hp)    f.highpass (fs, 38.13547087602444, 0.5003270373238773);
+        for (auto& f : shelf) f.kWeightShelf (fs);      // 2.8.2 : ponderation K exacte (BS.1770)
+        for (auto& f : hp)    f.kWeightHighpass (fs);
         blockLen = std::max (1, (int) std::lround (fs * 0.1));
         reset();
     }

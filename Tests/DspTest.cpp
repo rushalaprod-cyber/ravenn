@@ -6,6 +6,7 @@
 #include "../Source/StereoSpace.h"
 #include <cstdio>
 #include <array>
+#include <complex>
 
 namespace rvprof { extern double acc[32]; extern const char* names[32]; }   // 2.8 : profilage (PluginProcessor.cpp)
 static void setP (RavennProcessor& p, const char* id, float v)
@@ -72,6 +73,45 @@ static float diffDb (const std::vector<float>& a, const std::vector<float>& b)
     return (float) (10.0 * std::log10 ((num + 1e-20) / (den + 1e-20)));
 }
 
+// 2.8.2 : mesure LUFS de REFERENCE, independante du plugin : coefficients 48 kHz publies dans
+// ITU-R BS.1770-4 (tableaux 1 et 2), blocs de 400 ms avec 75 % de recouvrement, porte absolue
+// -70 LUFS puis porte relative -10 LU. Signal entrelace L/R. Valable seulement a 48 kHz.
+static double refIntegratedLufs (const std::vector<float>& inter, int nch = 2)
+{
+    const double sb[3] = { 1.53512485958697, -2.69169618940638, 1.19839281085285 }, sa[3] = { 1.0, -1.69065929318241, 0.73248077421585 };
+    const double hb[3] = { 1.0, -2.0, 1.0 }, ha[3] = { 1.0, -1.99004745483398, 0.99007225036621 };
+    const size_t n = inter.size() / (size_t) nch;
+    std::vector<double> sq (n, 0.0);
+    for (int c = 0; c < nch; ++c)
+    {
+        double x1 = 0, x2 = 0, y1 = 0, y2 = 0, u1 = 0, u2 = 0, z1 = 0, z2 = 0;
+        for (size_t i = 0; i < n; ++i)
+        {
+            const double x = inter[i * (size_t) nch + (size_t) c];
+            const double y = sb[0] * x + sb[1] * x1 + sb[2] * x2 - sa[1] * y1 - sa[2] * y2;
+            x2 = x1; x1 = x; y2 = y1; y1 = y;
+            const double z = hb[0] * y + hb[1] * u1 + hb[2] * u2 - ha[1] * z1 - ha[2] * z2;
+            u2 = u1; u1 = y; z2 = z1; z1 = z;
+            sq[i] += z * z;   // G = 1 pour L et R
+        }
+    }
+    const size_t blk = 19200, hop = 4800;   // 400 ms, pas de 100 ms a 48 kHz
+    std::vector<double> z;
+    for (size_t s0 = 0; s0 + blk <= n; s0 += hop)
+    {
+        double acc = 0; for (size_t i = s0; i < s0 + blk; ++i) acc += sq[i];
+        z.push_back (acc / (double) blk);
+    }
+    auto L = [] (double v) { return -0.691 + 10.0 * std::log10 (std::max (v, 1e-30)); };
+    double s1 = 0; int c1 = 0;
+    for (double v : z) if (L (v) > -70.0) { s1 += v; ++c1; }
+    if (c1 == 0) return -200.0;
+    const double gate = L (s1 / c1) - 10.0;
+    double s2 = 0; int c2 = 0;
+    for (double v : z) if (L (v) > -70.0 && L (v) > gate) { s2 += v; ++c2; }
+    return c2 > 0 ? L (s2 / c2) : -200.0;
+}
+
 int main()
 {
     std::setvbuf (stdout, nullptr, _IONBF, 0);   // sortie immediate : en CI on voit ou ca s'arrete
@@ -106,7 +146,7 @@ int main()
             using C = juce::dsp::IIR::Coefficients<float>;
             const double ed[5] = { 0, 150, 2000, 8000, 0 };
             juce::String s;
-            for (int k = 0; k < 5; ++k)
+            for (int k = 0; k < 4; ++k)
             {
                 juce::dsp::IIR::Filter<float> mh, ml, sh, sl;
                 const bool hp = ed[k] > 0, lp = ed[k + 1] > 0;
@@ -201,7 +241,7 @@ int main()
         {
             using C = juce::dsp::IIR::Coefficients<float>;
             const std::array<std::pair<double, double>, 4> edges { { { 0, 150 }, { 150, 2000 }, { 2000, 8000 }, { 8000, 0 } } };
-            for (int k = 0; k < 5; ++k)
+            for (int k = 0; k < 4; ++k)
             {
                 juce::dsp::IIR::Filter<float> mh, ml, sh, sl;
                 const bool hp = edges[(size_t) k].first > 0, lp = edges[(size_t) k].second > 0;
@@ -830,6 +870,69 @@ int main()
         }
     }
 
+    // --- 2.8.2 : LUFS conforme a ITU-R BS.1770 (ponderation K exacte)
+    {
+        // a) coefficients a 48 kHz = ceux publies dans la norme
+        gdsp::Biquad sh, hp; sh.kWeightShelf (48000.0); hp.kWeightHighpass (48000.0);
+        const double e = std::max ({ std::abs (sh.b0 - 1.53512485958697), std::abs (sh.b1 + 2.69169618940638), std::abs (sh.b2 - 1.19839281085285),
+                                     std::abs (sh.a1 + 1.69065929318241), std::abs (sh.a2 - 0.73248077421585),
+                                     std::abs (hp.b0 - 1.0), std::abs (hp.b1 + 2.0), std::abs (hp.b2 - 1.0),
+                                     std::abs (hp.a1 + 1.99004745483398), std::abs (hp.a2 - 0.99007225036621) });
+        std::printf ("%-22s ecart max aux coefficients ITU 48 kHz %.1e  %s\n", "LUFS coefficients K", e, check (e < 1e-10));
+
+        // b) reponse en frequence : a chaque sample rate, la courbe K suit celle de 48 kHz (20 Hz - 10 kHz)
+        auto mag = [] (const gdsp::Biquad& f, double fq, double fsr)
+        {
+            const std::complex<double> z1 = std::polar (1.0, -2.0 * juce::MathConstants<double>::pi * fq / fsr), z2 = z1 * z1;
+            return std::abs ((f.b0 + f.b1 * z1 + f.b2 * z2) / (1.0 + f.a1 * z1 + f.a2 * z2));
+        };
+        auto kDb = [&] (double fq, double fsr) { gdsp::Biquad a1, a2; a1.kWeightShelf (fsr); a2.kWeightHighpass (fsr); return 20.0 * std::log10 (mag (a1, fq, fsr) * mag (a2, fq, fsr)); };
+        std::printf ("%-22s 48 kHz : 997 Hz %+.3f dB (attendu +0,691)\n", "LUFS reponse K", kDb (997.0, 48000.0));
+        for (double fsr : { 44100.0, 88200.0, 96000.0, 192000.0 })
+        {
+            double worst = 0;
+            for (double fq : { 20.0, 50.0, 100.0, 500.0, 997.0, 2000.0, 5000.0, 10000.0 }) worst = std::max (worst, std::abs (kDb (fq, fsr) - kDb (fq, 48000.0)));
+            std::printf ("%-22s %6.0f Hz : ecart max a la courbe 48 kHz %.3f dB  %s\n", "LUFS reponse K", fsr, worst, check (worst < 0.05));
+        }
+
+        // c) cas de test inspires d EBU Tech 3341 (sinus 1 kHz, stereo) : M / S / I a +-0,1 LU
+        auto sineSeg = [] (std::vector<float>& v, double fsr, double sec, double dbfs, double& ph)
+        {
+            const double a = std::pow (10.0, dbfs / 20.0), w = 2.0 * juce::MathConstants<double>::pi * 1000.0 / fsr;
+            for (int i = 0; i < (int) (sec * fsr); ++i) { const float x = (float) (a * std::sin (ph)); ph += w; v.push_back (x); v.push_back (x); }
+        };
+        struct Seg { double sec, db; };
+        struct Case { const char* name; std::vector<Seg> segs; double expI, expMS; };
+        const Case cases[] = {
+            { "1 kHz -23 dBFS 20 s",       { { 20, -23 } }, -23.0, -23.0 },
+            { "1 kHz -33 dBFS 20 s",       { { 20, -33 } }, -33.0, -33.0 },
+            { "-36/-23/-36 (porte rel.)",  { { 10, -36 }, { 60, -23 }, { 10, -36 } }, -23.0, -100.0 },
+            { "-72/-36/-23/-36/-72",       { { 10, -72 }, { 10, -36 }, { 60, -23 }, { 10, -36 }, { 10, -72 } }, -23.0, -100.0 },
+        };
+        for (double fsr : { 44100.0, 48000.0, 96000.0, 192000.0 })
+            for (const auto& cs : cases)
+            {
+                std::vector<float> v; double ph = 0;
+                for (const auto& sg : cs.segs) sineSeg (v, fsr, sg.sec, sg.db, ph);
+                gdsp::LoudnessMeter lm; lm.prepare (fsr, 2);
+                const int n = (int) v.size() / 2, B = 512;
+                std::vector<float> L ((size_t) B), R ((size_t) B);
+                for (int pos = 0; pos < n; pos += B)
+                {
+                    const int k = std::min (B, n - pos);
+                    for (int i = 0; i < k; ++i) { L[(size_t) i] = v[(size_t) (2 * (pos + i))]; R[(size_t) i] = v[(size_t) (2 * (pos + i) + 1)]; }
+                    float* ptr[2] = { L.data(), R.data() };
+                    lm.process (ptr, 2, k);
+                }
+                const float I = lm.integrated.load(), M = lm.momentary.load(), S = lm.shortTerm.load();
+                bool ok = std::abs (I - cs.expI) <= 0.1f;
+                if (cs.expMS > -99.0) ok = ok && std::abs (M - cs.expMS) <= 0.1f && std::abs (S - cs.expMS) <= 0.1f;
+                const double ref = fsr == 48000.0 ? refIntegratedLufs (v) : -999.0;
+                std::printf ("LUFS %6.0f Hz %-26s M %6.2f S %6.2f I %6.2f (attendu %.1f%s)  %s\n", fsr, cs.name, M, S, I, cs.expI,
+                             ref > -900.0 ? juce::String (", reference independante " + juce::String (ref, 2)).toRawUTF8() : "", check (ok));
+            }
+    }
+
     // --- Auto master : doit approcher la cible de loudness
     for (int tgt : { 5, 3, 2, 1, 7 })
         for (float g : { 0.15f, 0.6f })
@@ -842,9 +945,12 @@ int main()
             run (p, 48000.0, 512, g, 40.0, false, true);
             const bool done = p.amState.load() == RavennProcessor::amDone;
             p.requestMeterReset();
-            const auto r = run (p, 48000.0, 512, g, 8.0);
-            const bool ok = done && r.finite && std::abs (r.lufs - targets[tgt]) < 1.5f && r.peak <= 1.0f + 1e-6f;
-            std::printf ("Auto master %5.0f LUFS (entree x%.2f)  obtenu %6.1f  clip %+5.1f  in %+5.1f  %s\n", targets[tgt], g, r.lufs,
+            const auto r = run (p, 48000.0, 512, g, 8.0, true);
+            // 2.8.2 : la sortie est aussi mesuree par la reference independante (coefficients ITU)
+            const double ref = refIntegratedLufs (r.out);
+            const bool ok = done && r.finite && std::abs (r.lufs - targets[tgt]) < 1.5f && std::abs (ref - targets[tgt]) < 1.5
+                            && std::abs (ref - r.lufs) < 0.2 && r.peak <= 1.0f + 1e-6f;
+            std::printf ("Auto master %5.0f LUFS (entree x%.2f)  obtenu %6.1f (reference %6.2f)  clip %+5.1f  in %+5.1f  %s\n", targets[tgt], g, r.lufs, ref,
                          p.apvts.getRawParameterValue ("clip")->load(), p.apvts.getRawParameterValue ("in")->load(), check (ok));
         }
 
