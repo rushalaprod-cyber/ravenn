@@ -1,7 +1,15 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
+#include <eco_skin/eco_skin.h>
+
+#ifdef JucePlugin_VersionString
+ #define RAVENN_SKIN_VERSION JucePlugin_VersionString
+#else
+ #define RAVENN_SKIN_VERSION "dev"
+#endif
 #include "LayerCache.h"
+#include "FloatingPanel.h"
 
 namespace ui
 {
@@ -34,8 +42,14 @@ namespace ui
     // 2.3 : lisibilite. Aldine (une seule graisse, epaisse) reste pour les titres et les gros chiffres ;
     // les petits textes (libelles, valeurs, aides) passent dans une police systeme fine et nette.
     inline float uiScale = 1.f;                 // echelle de la fenetre (posee par l'editeur)
+    // Ecosysteme hub : police et taille du texte (vide = police de ravenn)
+    inline juce::String fontFamily;
+    inline float fontScale = 1.f;
     inline juce::Font font (float h, bool bold = false, float kerning = 0.f)
     {
+        h *= fontScale;
+        if (fontFamily.isNotEmpty())
+            return juce::Font (juce::FontOptions (fontFamily, juce::jmax (6.f, h), bold ? juce::Font::bold : juce::Font::plain).withKerningFactor (kerning));
         // 2.4b : Aldine partout (retour demande) ; les petits textes un peu plus petits et un peu espaces
         if (h < 15.5f * uiScale) { h *= 0.93f; kerning = juce::jmax (kerning, 0.04f); }
         if (auto tf = aldineTypeface())
@@ -87,6 +101,7 @@ namespace ui
     inline Appearance appearance;
     juce::StringArray themeNames();
     void applyTheme();                // applique appearance.theme / accent aux couleurs ui::
+    inline std::function<void()> afterTheme; // Ecosysteme : couleurs du hub, appliquees par-dessus le theme
     void loadAppearance();
     void saveAppearance();
 
@@ -170,7 +185,7 @@ public:
     }
 };
 
-class NeonKnob : public juce::Component
+class NeonKnob : public juce::Component, public eco::Renamable
 {
 public:
     NeonKnob (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& title,
@@ -180,6 +195,9 @@ public:
     FineSlider slider;
     void setAccent (juce::Colour c) { colour = c; slider.setColour (juce::Slider::rotarySliderFillColourId, c); repaint(); }
     juce::Colour getAccent() const { return colour; }
+    // 2.9 : renommable depuis le hub de l ecosysteme
+    juce::String getEcoText() const override { return title; }
+    void setEcoText (const juce::String& t) override { title = t; slider.getProperties().set ("title", t); repaint(); }
 
 private:
     juce::String title;
@@ -203,12 +221,14 @@ private:
     int columns = 0;
 };
 
-class Pill : public juce::Component
+class Pill : public juce::Component, public eco::Renamable
 {
 public:
     Pill (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& text,
           juce::Colour c, const juce::String& tip);
     void resized() override { button.setBounds (getLocalBounds()); }
+    juce::String getEcoText() const override { return button.getButtonText(); }
+    void setEcoText (const juce::String& t) override { button.setButtonText (t); }
     juce::TextButton button;
 
 private:
@@ -310,8 +330,35 @@ class LimiterView : public juce::Component, private juce::Timer
 public:
     explicit LimiterView (RavennProcessor& p) : proc (p) { startTimerHz (30); }
     void paint (juce::Graphics&) override;
+    // 2.9 : la ligne de plafond se deplace a la souris (vraiment liee a CEILING) ; double-clic dessus = defaut
+    void mouseMove (const juce::MouseEvent& e) override { setMouseCursor (nearCeiling (e.position.y) ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        dragCeil = nearCeiling (e.position.y);
+        if (dragCeil) if (auto* pr = ceil()) pr->beginChangeGesture();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! dragCeil) return;
+        if (auto* pr = ceil()) pr->setValueNotifyingHost (pr->convertTo0to1 (juce::jlimit (-12.f, 0.f, dbAt (e.position.y))));
+        repaint();
+    }
+    void mouseUp (const juce::MouseEvent&) override { if (dragCeil) if (auto* pr = ceil()) pr->endChangeGesture(); dragCeil = false; }
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (! nearCeiling (e.position.y)) return;
+        if (auto* pr = ceil()) { pr->beginChangeGesture(); pr->setValueNotifyingHost (pr->getDefaultValue()); pr->endChangeGesture(); }
+    }
+    static constexpr float range = 30.f;  // 0 dB (haut) a -30 dB
+    // 2.9 : bande de texte en haut (reduction max, etat), le trace dessous
+    juce::Rectangle<float> plotArea() const { auto p = getLocalBounds().toFloat().reduced (4.f); p.removeFromTop (16.f); p.removeFromRight (30.f); return p; }
+    float yOf (float db) const { const auto p = plotArea(); return p.getY() + p.getHeight() * juce::jlimit (0.f, 1.f, -db / range); }
+    float dbAt (float y) const { const auto p = plotArea(); return -range * (y - p.getY()) / juce::jmax (1.f, p.getHeight()); }
 
 private:
+    juce::RangedAudioParameter* ceil() const { return proc.apvts.getParameter ("limCeil"); }
+    bool nearCeiling (float y) const { return std::abs (y - yOf (proc.apvts.getRawParameterValue ("limCeil")->load())) < 6.f; }
+    bool dragCeil = false;
     void timerCallback() override { if (! proc.uiIdle()) repaint(); }   // 2.8 : rien a redessiner en silence
     void resized() override { gridCache.invalidate(); }
     RavennProcessor& proc;
@@ -412,22 +459,25 @@ public:
     explicit DeEsserView (RavennProcessor& p) : proc (p) { startTimerHz (30); setMouseCursor (juce::MouseCursor::UpDownResizeCursor); }
     void paint (juce::Graphics&) override;
     // 2.8 (facon Pro-DS) : on regle le seuil en glissant directement sur l affichage
-    void mouseDown (const juce::MouseEvent& e) override { if (auto* pr = thr()) { pr->beginChangeGesture(); setThr (e); } }
-    void mouseDrag (const juce::MouseEvent& e) override { setThr (e); }
-    void mouseUp (const juce::MouseEvent&) override { if (auto* pr = thr()) pr->endChangeGesture(); }
+    // 2.9 : un clic simple ne change plus le seuil (il verrouille le panneau) : le seuil suit le glisser, sans saut
+    void mouseDown (const juce::MouseEvent&) override { started = false; if (auto* pr = thr()) startDb = pr->convertFrom0to1 (pr->getValue()); }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        auto* pr = thr(); if (pr == nullptr) return;
+        if (! started) { if (e.getDistanceFromDragStart() < 3) return; started = true; pr->beginChangeGesture(); }
+        const auto p = getLocalBounds().toFloat().reduced (4.f);
+        const float fine = e.mods.isShiftDown() || e.mods.isCtrlDown() ? 0.15f : 1.f;
+        const float db = juce::jlimit (-60.f, 0.f, startDb - 60.f * fine * (float) e.getDistanceFromDragStartY() / juce::jmax (1.f, p.getHeight()));
+        pr->setValueNotifyingHost (pr->convertTo0to1 (db));
+        repaint();
+    }
+    void mouseUp (const juce::MouseEvent&) override { if (started) if (auto* pr = thr()) pr->endChangeGesture(); started = false; }
     void mouseDoubleClick (const juce::MouseEvent&) override
     { if (auto* pr = thr()) { pr->beginChangeGesture(); pr->setValueNotifyingHost (pr->getDefaultValue()); pr->endChangeGesture(); } }
 private:
     void timerCallback() override { if (! proc.uiIdle()) repaint(); }   // 2.8 : rien a redessiner en silence
     juce::RangedAudioParameter* thr() const { return proc.apvts.getParameter ("dsThr"); }
-    void setThr (const juce::MouseEvent& e)
-    {
-        auto* pr = thr(); if (pr == nullptr) return;
-        const auto p = getLocalBounds().toFloat().reduced (4.f);
-        const float db = -60.f * juce::jlimit (0.f, 1.f, (e.position.y - p.getY()) / juce::jmax (1.f, p.getHeight()));
-        pr->setValueNotifyingHost (pr->convertTo0to1 (db));
-        repaint();
-    }
+    bool started = false; float startDb = 0.f;
     RavennProcessor& proc;
 };
 
@@ -590,6 +640,8 @@ public:
         : title (name), colour (c)
     {
         getProperties().set ("title", name);   // aide en bas (VHS)
+        setComponentID (id);                   // Ecosysteme : identifiant stable pour le hub
+        setName (name);
         param = s.getParameter (id);
         setTooltip (tip);
         if (param != nullptr)
@@ -665,7 +717,23 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     juce::TextButton* learnBtn = nullptr;   // bouton AUTO de l'editeur (pose dans le panneau)
     juce::TextButton* resetBtn = nullptr;
+    // 2.9 : panneau flottant de la bande selectionnee (pres de son point) + barre globale compacte
+    venom::FloatingPanel bandPanel { "bande" };
+    std::function<void()> onControlsRebuilt;   // l editeur redeclare les controles de la bande au hub
+    std::function<void()> onRelayout;          // l editeur refait sa mise en page (puis skin.applyLayout())
+    void setFloatingStyle (venom::FloatingStyle st) { bandPanel.setStyle (std::move (st)); }
+    /** controles a declarer au hub : (composant, id stable, groupe) */
+    std::vector<std::pair<juce::Component*, juce::String>> bandControls();
+    std::vector<std::pair<juce::Component*, juce::String>> globalControls();
+    int getSelected() const noexcept { return selected; }
+    juce::Point<float> nodePosition (int b) const { return nodePos (b); }   // tests
+    juce::Rectangle<float> graphArea() const { return graph; }
+    void selectBand (int b, bool openLocked);   // tests et clavier
 private:
+    void layoutPanel();
+    void requestRelayout();
+    juce::String bandTitle() const;
+    bool pressHandled = false; int pressNode = -1; bool pressMoved = false; juce::Point<float> pressPos;
     void timerCallback() override;
     void rebuild();                     // controles de la bande selectionnee
     float get (const char* base, int b) const;
@@ -688,14 +756,15 @@ private:
     ui::LayerCache gridCache; int quietTicks = 0; double lastParamHash = 0;   // 2.8
     juce::dsp::FFT fft { 12 };
     std::vector<float> fftBuf, window, specDb;
-    juce::OwnedArray<ValueField> knobs;   // 2.8 : champs compacts au lieu de potards
+    juce::OwnedArray<NeonKnob> knobs;     // 2.9 : potards orbe dans le panneau flottant
+    juce::Rectangle<int> globalBar;
     std::unique_ptr<Segmented> mode, stereoSeg;
     juce::OwnedArray<Pill> pills;
     bool dragThr = false, dragFreqOnly = false;
     int hoverHandle = -1;
     juce::TextButton removeBtn, bypassBtn;
     Pill onPill, autoPill;
-    ValueField mixKnob;
+    NeonKnob mixKnob;
 };
 
 //==============================================================================
@@ -752,6 +821,16 @@ public:
     void showOverlay (juce::Component& c);
     void showPresetBrowser (bool show) { browser.refresh(); browser.setVisible (show); browser.toFront (false); }
     void selectBand (int b) { spectrum.selectedBand = b; }
+    // 2.9 (tests) : panneau flottant d une page (3 limiteur, 5 multibande, 6 de-esser, 8 glue)
+    venom::FloatingPanel* floatingPanel (int pg)
+    {
+        switch (pg) { case 3: return &limPanel; case 5: return &pmbView.bandPanel; case 6: return &dsPanel; case 8: return &gluePanel; default: return nullptr; }
+    }
+    ProMbView& proMb() { return pmbView; }
+    juce::Component* floatingTrigger (int pg)
+    {
+        switch (pg) { case 3: return &limView; case 5: return &pmbView; case 6: return &dsView; case 8: return &glueMeter; default: return nullptr; }
+    }
     void showAppearance() { appearancePanel.refresh(); appearancePanel.setVisible (true); appearancePanel.toFront (false); }
     void closeOverlays() { appearancePanel.setVisible (false); stemDialog.setVisible (false); changes.setVisible (false); browser.setVisible (false); }
     void showTestOverlay (int which)  // 0 = stem dialog, 1 = changements (captures de test)
@@ -793,8 +872,8 @@ private:
              airMid, airHigh, voice, voiceFreq, depth3d, space, spaceSize, scDepth, refMatch, fatten,
              fatColor, imgLow, imgMid, imgHigh, stabilize, voiceFocus, lowCut, highCut, clipKnee, spaceLow,
              depth3dFreq, specRes, specSpeed, clipXLo, clipXHi, voiceQ, depth3dHi, depth3dQ, glueThr, glueMakeup;
-    // 2.8 : de-esser, limiteur, glue : champs compacts facon FabFilter (pas de potards)
-    ValueField dsFreq, dsFreqHi, dsThr, dsRange, limGain, limCeil, limLook, limAttack, limRelease, limLinkT, limLinkR, limSoft, glueMix;
+    // 2.9 : de-esser, limiteur, glue : potards orbe dans des panneaux flottants (avant : champs coulissants)
+    NeonKnob dsFreq, dsFreqHi, dsThr, dsRange, limGain, limCeil, limLook, limAttack, limRelease, limLinkT, limLinkR, limSoft, glueMix;
     Segmented maskBand, clipShape, clipBand, eqPos, os, dither;
     Pill link, monoBass, delta, autoGain, noLatency, bypass, body, limOn, limTP, limUnity, clipMS, dsListen, specCut, dsAuto, glueOn;
     Segmented glueRatio, glueAtt, glueRel, glueHpf;
@@ -830,7 +909,7 @@ private:
     NeonKnob imgX1, imgX2, kick;
     Segmented satSlope, clipSlope, imgSlope;
     Pill glueAuto, dsOn;
-    ValueField dsLook, dsLink;          // 2.8 : de-esser facon Pro-DS
+    NeonKnob dsLook, dsLink;            // 2.8 : de-esser facon Pro-DS
     ChoiceBox dsMode, dsBand;
     juce::TextButton autoInBtn, dsLearnBtn, voiceResetBtn, voiceSaveBtn;
     ClipWave clipWave;
@@ -852,6 +931,8 @@ private:
     void resetSection (const juce::String& panelTitle);
     void showAppearanceMenu();
     void applyAppearance();
+    void setupSkin();
+    eco::Skin skin { "ravenn", "ravenn", RAVENN_SKIN_VERSION }; // Ecosysteme hub : look + disposition
     int lastWidthMode = -1, lastMbLearn = -1;
 
     // ---- 2.0 : rack analogique 3 slots
@@ -880,7 +961,15 @@ private:
     Pill linkPill;                        // 2.4b : INTENSITY en macro
     ProMbView pmbView;
     Segmented limCharSeg;                // 2.3b : caractere de l auto limit
-    ValueField glueAmtK;                   // 2.4b : quantite de glue (page GLUE)
+    NeonKnob glueAmtK;                     // 2.4b : quantite de glue (page GLUE)
+    // 2.9 : panneaux de reglages flottants (au survol du visualiseur, verrouilles au clic)
+    venom::FloatingPanel gluePanel { "glue" }, dsPanel { "de-esser" }, limPanel { "limiteur" };
+    void setupFloatingPanels();
+    juce::Rectangle<int> glueNoteArea;
+    void registerFloatingSkins (const std::function<juce::String (juce::Component&, int)>& idFor,
+                                const std::function<int (juce::Component&)>& flagsFor,
+                                const std::function<juce::String (int)>& tabName);
+    venom::FloatingStyle floatingStyle() const;
     juce::TextButton autoLimitBtn;
     static constexpr int homePage = 9;
 

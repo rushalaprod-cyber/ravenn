@@ -20,9 +20,9 @@ ProMbView::ProMbView (RavennProcessor& p)
     window.resize (4096);
     for (int i = 0; i < 4096; ++i) window[(size_t) i] = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / 4095.f);
     specDb.assign (300, -120.f);
-    removeBtn.setButtonText ("remove band");
+    removeBtn.setButtonText ("supprimer");
     removeBtn.setTooltip (tr ("Retire la bande sélectionnée (double-clic sur son point fait pareil)."));
-    removeBtn.onClick = [this] { set ("pmbOn", selected, 0.f, true); };
+    removeBtn.onClick = [this] { set ("pmbOn", selected, 0.f, true); bandPanel.close(); repaint(); };
     // 2.6 : vrai bouton BYPASS du multibande (allume = multibande coupe)
     bypassBtn.setButtonText ("bypass");
     bypassBtn.setClickingTogglesState (false);
@@ -33,11 +33,53 @@ ProMbView::ProMbView (RavennProcessor& p)
         if (auto* p = proc.apvts.getParameter ("mbOn"))
         { p->beginChangeGesture(); p->setValueNotifyingHost (p->getValue() > 0.5f ? 0.f : 1.f); p->endChangeGesture(); }
     };
-    for (auto* c : std::initializer_list<juce::Component*> { &removeBtn, &bypassBtn, &autoPill, &mixKnob }) addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<juce::Component*> { &bypassBtn, &autoPill, &mixKnob }) addAndMakeVisible (c);
+    // 2.9 : panneau flottant de la bande selectionnee. Survol du spectre = apercu ; clic sur un point =
+    // selection + panneau verrouille ; clic sur le fond = fermeture. Les gestes du spectre restent.
+    addChildComponent (bandPanel);
+    bandPanel.attachTo (*this);
+    bandPanel.setWhere (venom::FloatingPanel::Where::nearAnchor);
+    bandPanel.setMaxWidth (600);
+    bandPanel.onTriggerMouseDown = [] (const juce::MouseEvent&) { return true; };   // la vue decide (voir mouseUp)
+    bandPanel.hoverArea = [this] { return localAreaToGlobal (graph.toNearestInt()); };
+    bandPanel.onNeedsRelayout = [this] { requestRelayout(); };
     // premiere bande active = selectionnee
     for (int b = 0; b < pmb::maxBands; ++b) if (get ("pmbOn", b) > 0.5f) { selected = b; break; }
     rebuild();
     startTimerHz (30);
+}
+
+void ProMbView::selectBand (int b, bool openLocked)
+{
+    if (! juce::isPositiveAndBelow (b, pmb::maxBands)) return;
+    if (b != selected) { selected = b; rebuild(); }
+    if (openLocked) { requestRelayout(); bandPanel.open (true); }
+    repaint();
+}
+
+void ProMbView::requestRelayout()
+{
+    if (onRelayout) onRelayout(); else layoutPanel();
+}
+
+std::vector<std::pair<juce::Component*, juce::String>> ProMbView::bandControls()
+{
+    std::vector<std::pair<juce::Component*, juce::String>> v;
+    for (int i = 0; i < knobs.size(); ++i) v.push_back ({ knobs[i], juce::String ("band.") + knobNames[i] });
+    if (mode) v.push_back ({ mode.get(), "band.mode" });
+    if (stereoSeg) v.push_back ({ stereoSeg.get(), "band.stereo" });
+    if (pills.size() > 0) v.push_back ({ pills[0], "band.solo" });
+    if (pills.size() > 1) v.push_back ({ pills[1], "band.bypass" });
+    v.push_back ({ &removeBtn, "band.remove" });
+    return v;
+}
+
+std::vector<std::pair<juce::Component*, juce::String>> ProMbView::globalControls()
+{
+    std::vector<std::pair<juce::Component*, juce::String>> v { { &bypassBtn, "mb.bypass" }, { &autoPill, "mb.autogain" }, { &mixKnob, "mb.mix" } };
+    if (learnBtn) v.push_back ({ learnBtn, "mb.auto" });
+    if (resetBtn) v.push_back ({ resetBtn, "mb.reset" });
+    return v;
 }
 
 juce::RangedAudioParameter* ProMbView::prm (const char* base, int b) const
@@ -113,24 +155,46 @@ int ProMbView::bandAt (juce::Point<float> p) const
 
 void ProMbView::rebuild()
 {
+    bandPanel.clearGroups();
     knobs.clear(); pills.clear(); mode.reset(); stereoSeg.reset();
     for (int i = 0; i < 9; ++i)
-    {
-        auto* k = knobs.add (new ValueField (proc.apvts, juce::String (knobIds[i]) + juce::String (selected + 1), knobNames[i], bandColour (selected),
-                                           tr ("Réglage de la bande sélectionnée.")));
-        addAndMakeVisible (k);
-    }
+        knobs.add (new NeonKnob (proc.apvts, juce::String (knobIds[i]) + juce::String (selected + 1), knobNames[i], bandColour (selected),
+                                 tr ("Réglage de la bande sélectionnée.")));
     mode = std::make_unique<Segmented> (proc.apvts, "pmbMode" + juce::String (selected + 1), bandColour (selected),
                                         tr ("COMPRESS : baisse la bande au-dessus du seuil. EXPAND : la baisse en dessous (nettoie). BOOST : la monte au-dessus du seuil (plus de punch). LIFT : la remonte en dessous (fait ressortir les détails)."));
-    addAndMakeVisible (*mode);
     stereoSeg = std::make_unique<Segmented> (proc.apvts, "pmbStereo" + juce::String (selected + 1), bandColour (selected),
                                              tr ("Ce que la bande traite : tout le stéréo, seulement le centre (MID), seulement les côtés (SIDE), la gauche ou la droite."),
                                              juce::StringArray { "st", "mid", "side", "l", "r" });
-    addAndMakeVisible (*stereoSeg);
     pills.add (new Pill (proc.apvts, "pmbSolo" + juce::String (selected + 1), "solo", bandColour (selected), tr ("N'écoute que cette bande.")));
     pills.add (new Pill (proc.apvts, "pmbByp" + juce::String (selected + 1), "bypass", bandColour (selected), tr ("Coupe l'action de cette bande.")));
-    for (auto* p : pills) addAndMakeVisible (p);
-    resized();
+    // 2.9 : meme ordre qu avant (seuil, plage, ratio, attaque, release, knee, gain, freq, width), ranges par groupes
+    constexpr int kw = 58, kh = 72;
+    auto k = [&] (int i) { return venom::FloatingPanel::Item { knobs[i], kw, kh }; };
+    bandPanel.addGroup (juce::String::fromUTF8 ("fréquence"), { k (7), k (8) });
+    bandPanel.addGroup ("dynamique", { k (0), k (1), k (2) });
+    bandPanel.addGroup ("temps", { k (3), k (4) });
+    bandPanel.addGroup ("forme", { k (5), k (6) });
+    bandPanel.addGroup ("mode", { { mode.get(), 236, 26 } });
+    bandPanel.addGroup (juce::String::fromUTF8 ("stéréo"), { { stereoSeg.get(), 190, 26 } });
+    bandPanel.addGroup ("actions", { { pills[0], 56, 26 }, { pills[1], 64, 26 }, { &removeBtn, 84, 26 } });
+    bandPanel.setTitle (bandTitle());
+    // les nouveaux controles ne doivent pas prendre le clavier (barre d espace = lecture du DAW)
+    std::function<void (juce::Component&)> noFocus = [&] (juce::Component& c)
+    {
+        c.setWantsKeyboardFocus (false); c.setMouseClickGrabsKeyboardFocus (false);
+        for (auto* ch : c.getChildren()) noFocus (*ch);
+    };
+    noFocus (bandPanel);
+    if (onControlsRebuilt) onControlsRebuilt();
+    requestRelayout();
+}
+
+juce::String ProMbView::bandTitle() const
+{
+    const float fs0 = get ("pmbFreq", selected);
+    return juce::String::fromUTF8 ("bande ") + juce::String (selected + 1) + juce::String::fromUTF8 ("  ·  ")
+         + (fs0 >= 1000.f ? juce::String (fs0 / 1000.f, 2) + " khz" : juce::String ((int) fs0) + " hz")
+         + (get ("pmbOn", selected) < 0.5f ? "  (off)" : "");
 }
 
 void ProMbView::resized()
@@ -138,46 +202,38 @@ void ProMbView::resized()
     auto r = getLocalBounds();
     const float s = (float) getWidth() / 976.f;
     auto px = [s] (float v) { return juce::roundToInt (v * s); };
-    panel = r.removeFromBottom (px (168));
+    // 2.9 : le spectre prend presque toute la page ; une barre globale compacte en bas
+    globalBar = r.removeFromBottom (px (70));
     graph = r.reduced (px (10), px (8)).toFloat().withTrimmedRight ((float) px (34));
+    {
+        auto a = globalBar.reduced (px (12), px (6));
+        mixKnob.setBounds (a.removeFromRight (px (60)));
+        a.removeFromRight (px (12));
+        auto row = a.withSizeKeepingCentre (a.getWidth(), px (28));
+        bypassBtn.setBounds (row.removeFromLeft (px (96))); row.removeFromLeft (px (8));
+        autoPill.setBounds (row.removeFromLeft (px (110))); row.removeFromLeft (px (8));
+        if (learnBtn != nullptr) { learnBtn->setBounds (row.removeFromLeft (px (110))); row.removeFromLeft (px (8)); }
+        if (resetBtn != nullptr) resetBtn->setBounds (row.removeFromLeft (px (34)));
+    }
+    layoutPanel();
+}
 
-    auto a = panel.reduced (px (12), px (10));
-    auto left = a.removeFromLeft (px (190));
-    left.removeFromTop (px (22));
-    if (mode != nullptr) mode->setBounds (left.removeFromTop (px (26)));
-    left.removeFromTop (px (4));
-    if (stereoSeg != nullptr) stereoSeg->setBounds (left.removeFromTop (px (26)));
-    left.removeFromTop (px (4));
-    {
-        auto row = left.removeFromTop (px (26));
-        for (auto* p : pills) p->setBounds (row.removeFromLeft (row.getWidth() / 2).reduced (px (2), 0));
-        if (pills.size() > 1) pills[1]->setBounds (row.reduced (px (2), 0));
-    }
-    left.removeFromTop (px (4));
-    removeBtn.setBounds (left.removeFromTop (px (26)));
-
-    auto right = a.removeFromRight (px (170));
-    {
-        auto row = right.removeFromTop (px (28));
-        bypassBtn.setBounds (row.removeFromLeft (row.getWidth() / 2).reduced (px (2), 0));
-        autoPill.setBounds (row.reduced (px (2), 0));
-        right.removeFromTop (px (6));
-        auto row2 = right.removeFromTop (px (28));
-        if (learnBtn != nullptr) learnBtn->setBounds (row2.removeFromLeft (row2.getWidth() * 2 / 3).reduced (px (2), 0));
-        if (resetBtn != nullptr) resetBtn->setBounds (row2.reduced (px (2), 0));
-        right.removeFromTop (px (6));
-        mixKnob.setBounds (right.removeFromTop (px (28)).reduced (px (2), 0));
-    }
-    a.removeFromLeft (px (8)); a.removeFromRight (px (8));
-    // 2.8 : grille 3 x 3 de champs compacts (facon Pro-MB)
-    {
-        const int cols = 3, rows = (knobs.size() + cols - 1) / cols;
-        const int fh = juce::jmin (px (30), a.getHeight() / juce::jmax (1, rows));
-        auto grid = a.withSizeKeepingCentre (a.getWidth(), fh * rows);
-        const int fw = grid.getWidth() / cols;
-        for (int i = 0; i < knobs.size(); ++i)
-            knobs[i]->setBounds (juce::Rectangle<int> (grid.getX() + (i % cols) * fw, grid.getY() + (i / cols) * fh, fw, fh).reduced (px (3), px (2)));
-    }
+void ProMbView::layoutPanel()
+{
+    const float s = (float) getWidth() / 976.f;
+    bandPanel.setScale (s);
+    const auto node = nodePos (selected);
+    const int nr = juce::roundToInt (16.f * s);
+    bandPanel.setAnchor (juce::Rectangle<int> (juce::roundToInt (node.x) - nr, juce::roundToInt (node.y) - nr, nr * 2, juce::roundToInt (handlePos (selected).y - node.y) + nr * 2));
+    std::vector<juce::Rectangle<int>> others;
+    for (int b = 0; b < pmb::maxBands; ++b)
+        if (b != selected && get ("pmbOn", b) > 0.5f)
+        {
+            const auto p = nodePos (b);
+            others.push_back (juce::Rectangle<int> (juce::roundToInt (p.x) - nr, juce::roundToInt (p.y) - nr, nr * 2, nr * 2));
+        }
+    bandPanel.setAvoid (others);
+    bandPanel.place (graph.toNearestInt());
 }
 
 void ProMbView::timerCallback()
@@ -185,6 +241,7 @@ void ProMbView::timerCallback()
     if (proc.apvts.getRawParameterValue ("bypass")->load() > 0.5f) return;   // 2.6 : visualiseurs en pause quand ravenn est bypasse
     bypassBtn.setToggleState (proc.apvts.getRawParameterValue ("mbOn")->load() < 0.5f, juce::dontSendNotification);
     if (! isShowing()) return;
+    if (bandPanel.isOpen()) bandPanel.setTitle (bandTitle());   // la frequence suit le point
     for (int b = 0; b < pmb::maxBands; ++b)
     {
         const float gr = proc.pmbGrAcc[(size_t) b].exchange (0.f);
@@ -375,20 +432,14 @@ void ProMbView::paint (juce::Graphics& g)
     // aide
     g.setColour (ui::dim.withAlpha (0.8f));
     g.setFont (ui::font (10.5f * s));
-    g.drawText ("double-click: add  /  drag point: freq + range  /  drag arrows: move  /  ctrl+drag: threshold  /  wheel: width  /  right-click point: on/off  /  double-click point: remove",
+    g.drawText ("click point: settings  /  double-click: add  /  drag point: freq + range  /  drag arrows: move  /  ctrl+drag: threshold  /  wheel: width  /  right-click point: on/off  /  double-click point: remove",
                 graph.withHeight (16.f * s).translated (0, 4.f * s).reduced (8.f * s, 0), Justification::centredLeft);
 
-    // panneau de la bande selectionnee
+    // 2.9 : barre globale compacte
     g.setColour (Colour (0xff070708));
-    g.fillRoundedRectangle (panel.toFloat().reduced (2.f), 10.f * s);
+    g.fillRoundedRectangle (globalBar.toFloat().reduced (2.f), 8.f * s);
     g.setColour (ui::edge);
-    g.drawRoundedRectangle (panel.toFloat().reduced (2.f), 10.f * s, 1.f);
-    g.setColour (bandColour (selected));
-    g.setFont (ui::font (14.f * s));
-    const float fs0 = get ("pmbFreq", selected);
-    g.drawText ("band " + String (selected + 1) + "  /  " + (fs0 >= 1000.f ? String (fs0 / 1000.f, 2) + " khz" : String ((int) fs0) + " hz")
-                    + (get ("pmbOn", selected) < 0.5f ? "  (off)" : ""),
-                panel.reduced (roundToInt (14 * s), roundToInt (10 * s)).removeFromTop (roundToInt (20 * s)).toFloat(), Justification::centredLeft);
+    g.drawRoundedRectangle (globalBar.toFloat().reduced (2.f), 8.f * s, 1.f);
 }
 
 juce::Point<float> ProMbView::handlePos (int b) const
@@ -417,6 +468,10 @@ static const char* dragIds[] = { "pmbFreq", "pmbRange", "pmbMode", "pmbThr" };
 void ProMbView::mouseDown (const juce::MouseEvent& e)
 {
     dragFreqOnly = false;
+    // 2.9 : on retient ce qui a ete clique ; le panneau se decide au relachement (sans glisser)
+    pressPos = e.position; pressMoved = false;
+    pressNode = handleAt (e.position) >= 0 ? handleAt (e.position) : nodeAt (e.position);
+    pressHandled = e.mods.isPopupMenu() || ! graph.contains (e.position);
     if (const int hb = handleAt (e.position); hb >= 0 && ! e.mods.isPopupMenu())
     {   // 2.6 : la double fleche deplace la bande sans toucher a sa plage
         if (hb != selected) { selected = hb; rebuild(); }
@@ -446,6 +501,7 @@ void ProMbView::mouseDown (const juce::MouseEvent& e)
 
 void ProMbView::mouseDrag (const juce::MouseEvent& e)
 {
+    if (e.position.getDistanceFrom (pressPos) > 3.f) pressMoved = true;
     if (dragging < 0) return;
     if (dragThr)
     {
@@ -465,17 +521,27 @@ void ProMbView::mouseDrag (const juce::MouseEvent& e)
     repaint();
 }
 
-void ProMbView::mouseUp (const juce::MouseEvent&)
+void ProMbView::mouseUp (const juce::MouseEvent& e)
 {
     if (dragging >= 0) for (auto* id : dragIds) prm (id, dragging)->endChangeGesture();
+    const bool wasDragging = dragging >= 0;
     dragging = -1;
+    if (pressHandled) return;
+    if (pressMoved)
+    {   // le point a bouge : le panneau ouvert le suit (une seule fois, au relachement)
+        if (wasDragging && bandPanel.isOpen()) requestRelayout();
+        return;
+    }
+    if (pressNode >= 0) { selectBand (pressNode, true); return; }   // clic sur un point : selection + panneau verrouille
+    if (bandAt (e.position) >= 0) { if (bandPanel.isOpen()) requestRelayout(); return; }   // zone d une bande : selection (deja faite)
+    bandPanel.close();                                                 // clic sur le fond : fermeture
 }
 
 void ProMbView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (! graph.contains (e.position)) return;
     const int b = nodeAt (e.position);
-    if (b >= 0) { set ("pmbOn", b, 0.f, true); return; }
+    if (b >= 0) { set ("pmbOn", b, 0.f, true); bandPanel.close(); repaint(); return; }
     // nouvelle bande : la premiere libre, a l'endroit du clic
     for (int k = 0; k < pmb::maxBands; ++k)
         if (get ("pmbOn", k) < 0.5f)
@@ -491,6 +557,7 @@ void ProMbView::mouseDoubleClick (const juce::MouseEvent& e)
             if (proc.apvts.getRawParameterValue ("mbOn")->load() < 0.5f)
                 if (auto* p = proc.apvts.getParameter ("mbOn")) { p->beginChangeGesture(); p->setValueNotifyingHost (1.f); p->endChangeGesture(); }
             selected = k; rebuild(); repaint();
+            selectBand (k, true);   // 2.9 : la nouvelle bande ouvre son panneau
             return;
         }
 }

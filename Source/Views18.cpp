@@ -128,8 +128,9 @@ void MaskMeter::paint (juce::Graphics& g)
 //==============================================================================
 void FineSlider::mouseDown (const juce::MouseEvent& e)
 {
-    if (! e.mods.isPopupMenu()) { juce::Slider::mouseDown (e); return; }
-    // clic droit : saisie d'une valeur exacte
+    // clic droit ou 2.9 : Alt (Option) + clic : saisie d'une valeur exacte au clavier
+    // (le double-clic reste la remise a la valeur par defaut ; rien d essentiel ne depend du clic droit)
+    if (! e.mods.isPopupMenu() && ! e.mods.isAltDown()) { juce::Slider::mouseDown (e); return; }
     auto* w = new juce::AlertWindow (getProperties()["title"].toString(), ui::tr ("Valeur exacte :"), juce::MessageBoxIconType::NoIcon, this);
     w->addTextEditor ("v", getTextFromValue (getValue()));
     w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
@@ -152,7 +153,13 @@ namespace ui
                                               "raven", "silver", "blood", "venom", "abyss", "ember", "gold", "ice",
                                               "toxic", "carnage", "nebula", "petrol" }; }
 
+    static void applyThemeBase();
     void applyTheme()
+    {
+        applyThemeBase();
+        if (afterTheme) afterTheme();   // Ecosysteme : couleurs du hub par-dessus le theme
+    }
+    static void applyThemeBase()
     {
         using juce::Colour;
         // 2.2 VENOM : fond noir, un seul accent par theme (corbeau, argent, sang, venom)

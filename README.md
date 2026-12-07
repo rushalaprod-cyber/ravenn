@@ -47,6 +47,20 @@ proposé à l'automation (2.8.2).
 
 **2.0** : design Nocturne Titanium (titane brossé texturé, panneaux obsidienne, potards à LED segmentées), WIDTH et WINGS avec vraie décorrélation (compatible mono), auto master revu (courbe cible par genre, -1 dBTP streaming, limiteur ≤ 5 dB), rack analogique 3 slots, TALON / WINGS.
 
+**2.9** : réglages flottants façon VENOM sur GLUE, MULTIBAND, DE-ESSER et LIMITER : les champs coulissants
+deviennent des potards orbe rangés par groupes dans un panneau qui apparaît au survol du visualiseur
+(fondu + léger glissement, pas de zoom). Clic sur le visualiseur = panneau verrouillé (croix pour fermer,
+clic sur le fond = fermeture) ; non verrouillé, il disparaît 300 ms après la sortie de la souris, jamais
+pendant un réglage. Multibande : clic sur un point = bande choisie + panneau verrouillé près du point.
+Limiteur : la ligne de plafond se glisse, l'état (gain, ceiling, true peak, on/off) reste affiché ; en NO LATENCY
+le true peak est indiqué « non garanti ». Glue : THRESHOLD, RELEASE, MAKEUP, filtre du détecteur et AUTO GAIN
+reviennent à l'écran (actifs avec GLUE ON). Valeur exacte au clavier : Alt (Option) + clic ou clic droit sur un potard.
+Aucun changement du son (rendu identique octet par octet à la 2.8.2), des identifiants ni des presets.
+
+**Écosystème** : ravenn rejoint le hub (module `modules/eco_skin`, spec 1, copié du dépôt ecosysteme le 7 déc. 2026) :
+couleurs et police par-dessus le thème choisi, position / masquage / nom de chaque contrôle, panneaux flottants
+déclarés comme conteneurs (`p8.panel.glue`, `p6.panel.deesser`, `p3.panel.limiter`, `p5.panel.band`).
+
 **RESET** (tous les paramètres, annulable), **UNDO / REDO** (100 étapes minimum), A/B, presets (dossier ouvrable, import de fichiers `.preset`).
 
 ### Mouth, Mask, Body

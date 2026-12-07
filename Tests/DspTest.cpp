@@ -120,6 +120,30 @@ int main()
     int failures = 0;
     auto check = [&] (bool ok) { if (! ok) ++failures; return ok ? "OK" : "ECHEC"; };
 
+    // --- 2.9 : rendu audio de reference (RAVENN_RENDER=<fichier>) : memes signaux et reglages avant / apres
+    //     un chantier d interface, pour verifier que le son n a pas change (comparaison octet par octet)
+    if (auto path = juce::SystemStats::getEnvironmentVariable ("RAVENN_RENDER", {}); path.isNotEmpty())
+    {
+        juce::FileOutputStream os { juce::File (path) };
+        os.setPosition (0); os.truncate();
+        const std::vector<std::vector<std::pair<const char*, float>>> cases {
+            {},
+            { { "glueAmt", 60 }, { "glueRatio", 2 }, { "glueAtt", 4 } },
+            { { "glueOn", 1 }, { "glueThr", -18 }, { "glueRel", 2 }, { "glueMakeup", 3 }, { "glueHpf", 2 }, { "glueAuto", 0 }, { "glueMix", 70 } },
+            { { "mbOn", 1 }, { "pmbOn1", 1 }, { "pmbFreq1", 90 }, { "pmbThr1", -30 }, { "pmbOn2", 1 }, { "pmbFreq2", 1500 }, { "pmbMode2", 2 }, { "pmbStereo2", 1 } },
+            { { "dsOn", 1 }, { "dsThr", -40 }, { "dsRange", 8 }, { "dsFreq", 5000 }, { "dsLook", 3 }, { "dsMode", 1 }, { "dsBand", 1 } },
+            { { "limGain", 8 }, { "limCeil", -1 }, { "limStyle", 4 }, { "limAttack", 2 }, { "limRelease", 200 }, { "limSoft", 30 } } };   // (dither : bruit aleatoire, non comparable octet par octet)
+        for (auto& c : cases)
+        {
+            RavennProcessor p;
+            for (auto& [id, v] : c) setP (p, id, v);
+            auto r = run (p, 48000.0, 512, 0.7f, 4.0, true);
+            os.write (r.out.data(), r.out.size() * sizeof (float));
+        }
+        std::printf ("rendu : %d cas -> %s\n", (int) cases.size(), path.toRawUTF8());
+        return 0;
+    }
+
     // --- 2.7 : fichiers d ecoute A/B du nouveau moteur STEREO SPACE (RAVENN_STEREO_AB=1)
     if (juce::SystemStats::getEnvironmentVariable ("RAVENN_STEREO_AB", {}).isNotEmpty())
     {
@@ -1360,6 +1384,188 @@ int main()
         p.setStateInformation (old.getData(), (int) old.getSize());
         const float iv = p.apvts.getRawParameterValue ("intensity")->load(), mv = p.apvts.getRawParameterValue ("talon")->load();
         std::printf ("%-22s %s (intensity %.0f, talon %.0f)\n", "Ancien preset 2.1", check (std::abs (iv) < 0.01f && std::abs (mv - 40.f) < 0.01f), iv, mv);
+    }
+
+    // --- 2.9 : panneaux flottants : captures par page (ferme, survol, verrouille, manipulation, 75 %, 150 %)
+    //     + controles : rien ne deborde du visualiseur, aucun controle ne se chevauche, tailles lisibles
+    {
+        RavennProcessor p;
+        setP (p, "glueAmt", 60); setP (p, "limGain", 4); setP (p, "dsOn", 1);
+        setP (p, "mbOn", 1); setP (p, "pmbOn1", 1); setP (p, "pmbFreq1", 90); setP (p, "pmbOn2", 1); setP (p, "pmbFreq2", 1500); setP (p, "pmbStereo2", 1);
+        setP (p, "pmbOn3", 1); setP (p, "pmbFreq3", 7000); setP (p, "pmbMode3", 2);
+        run (p, 48000.0, 512, 0.8f, 6.0);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        auto* re = dynamic_cast<RavennEditor*> (ed.get());
+        const juce::File dir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("captures-2.9");
+        dir.createDirectory();
+        auto snap = [&] (const juce::String& name)
+        {
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            auto f = dir.getChildFile (name + ".png"); f.deleteFile();
+            juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os);
+        };
+        auto settle = [&] { for (auto [pg2, n2] : { std::pair<int, const char*> { 8, "" }, { 5, "" }, { 6, "" }, { 3, "" } }) { juce::ignoreUnused (n2); re->floatingPanel (pg2)->finishAnimation(); } };
+        bool allInside = true, noOverlap = true, readable = true;
+        auto checkPanel = [&] (int pg, const char* name)
+        {
+            auto* pn = re->floatingPanel (pg); auto* tr = re->floatingTrigger (pg);
+            const auto pb = pn->getBoundsInParent(), tb = pg == 5 ? tr->getLocalBounds() : tr->getBounds();
+            if (! tb.contains (pb)) { allInside = false; std::printf ("  %s : panneau hors du visualiseur\n", name); }
+            std::vector<juce::Rectangle<int>> rs;
+            for (auto* c : pn->getChildren())
+                if (c->isVisible() && c != &pn->closeBtn)
+                {
+                    const auto b = c->getBounds();
+                    if (! pn->getLocalBounds().contains (b)) { allInside = false; std::printf ("  %s : %s deborde du panneau\n", name, c->getName().toRawUTF8()); }
+                    for (auto& o : rs) if (o.intersects (b)) { noOverlap = false; std::printf ("  %s : chevauchement (%s)\n", name, c->getName().toRawUTF8()); }
+                    if (b.getHeight() < 18 || b.getWidth() < 30) { readable = false; std::printf ("  %s : %s trop petit (%dx%d)\n", name, c->getName().toRawUTF8(), b.getWidth(), b.getHeight()); }
+                    rs.push_back (b);
+                }
+        };
+        const std::pair<int, const char*> pages[] = { { 8, "glue" }, { 5, "multibande" }, { 6, "de-esser" }, { 3, "limiteur" } };
+        for (const float scale : { 1.f, 0.75f, 1.5f })
+        {
+            ed->setSize (juce::roundToInt (1240 * scale), juce::roundToInt (880 * scale));
+            const juce::String sz = scale == 1.f ? "" : scale < 1.f ? "-75" : "-150";
+            for (auto [pg, name] : pages)
+            {
+                re->setPage (pg);
+                auto* pn = re->floatingPanel (pg);
+                if (pg == 5) re->proMb().selectBand (1, false);
+                if (scale == 1.f) { snap (juce::String (name) + "-1-ferme"); }
+                pn->open (false); settle();
+                if (scale == 1.f) snap (juce::String (name) + "-2-survol");
+                pn->lock(); settle();
+                checkPanel (pg, (juce::String (name) + sz).toRawUTF8());
+                snap (juce::String (name) + (scale == 1.f ? "-3-verrouille" : sz));
+                if (scale == 1.f)
+                {   // manipulation : un reglage bouge pendant que le panneau est verrouille (le visualiseur suit)
+                    const char* id = pg == 8 ? "glueThr" : pg == 5 ? "pmbThr2" : pg == 6 ? "dsThr" : "limCeil";
+                    const float v = pg == 8 ? -18.f : pg == 5 ? -40.f : pg == 6 ? -45.f : -3.f;
+                    if (pg == 8) setP (p, "glueOn", 1);
+                    auto* prm = p.apvts.getParameter (id);
+                    prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+                    run (p, 48000.0, 512, 0.8f, 1.0); settle();
+                    snap (juce::String (name) + "-4-manipulation");
+                    prm->endChangeGesture();
+                    if (pg == 8) setP (p, "glueOn", 0);
+                }
+                pn->close();
+            }
+        }
+        // --- 2.9 : interactions (clics simules, comme a la souris ou au trackpad)
+        {
+            auto src = juce::Desktop::getInstance().getMainMouseSource();
+            auto ev = [&] (juce::Component& c, juce::Point<float> pos, int clicks, bool dragged, juce::ModifierKeys mods = {})
+            {
+                const auto now = juce::Time::getCurrentTime();
+                return juce::MouseEvent (src, pos, mods, 0.f, 0.f, 0.f, 0.f, 0.f, &c, &c, now, pos, now, clicks, dragged);
+            };
+            re->setPage (8);
+            auto& pn = *re->floatingPanel (8); auto& trg = *re->floatingTrigger (8);
+            const auto mid = trg.getLocalBounds().getCentre().toFloat();
+            pn.close();
+            pn.mouseDown (ev (trg, mid, 1, false)); pn.mouseUp (ev (trg, mid, 1, false));
+            const bool clickLocks = pn.isLocked();
+            pn.mouseDown (ev (trg, mid, 1, false)); pn.mouseUp (ev (trg, mid, 1, false));
+            juce::Thread::sleep (venom::FloatingPanel::clickCloseDelayMs + 40); pn.testTick();
+            const bool bgCloses = ! pn.isOpen();
+            // la souris reelle doit etre hors de la fenetre (machines de CI : on ne peut pas toujours la deplacer)
+            juce::Desktop::setMousePosition ({ 1, 1 });
+            ed->setTopLeftPosition (-20000, -20000);
+            pn.open (false);
+            auto* knob = pn.getChildComponent (1);
+            pn.mouseDown (ev (*knob, {}, 1, false));                         // manipulation dans le panneau
+            const bool clickInLocks = pn.isLocked();
+            juce::Thread::sleep (venom::FloatingPanel::hideDelayMs + 60); pn.testTick();
+            const bool staysWhileDragging = pn.isOpen();
+            pn.mouseUp (ev (*knob, {}, 1, false));
+            pn.close(); pn.open (false);
+            juce::Thread::sleep (venom::FloatingPanel::hideDelayMs + 60); pn.testTick();
+            const bool hidesAfterDelay = ! pn.isOpen();
+            pn.open (true);
+            if (pn.closeBtn.onClick) pn.closeBtn.onClick();
+            const bool closeBtnCloses = ! pn.isOpen();
+            ed->setTopLeftPosition (0, 0);
+            std::printf ("%-22s clic=verrouille %s, clic fond=ferme %s, clic panneau=verrouille %s, manip=reste %s, 300 ms=ferme %s, x=ferme %s  %s\n", "Panneau : etats",
+                         clickLocks ? "ok" : "NON", bgCloses ? "ok" : "NON", clickInLocks ? "ok" : "NON", staysWhileDragging ? "ok" : "NON", hidesAfterDelay ? "ok" : "NON",
+                         closeBtnCloses ? "ok" : "NON", check (clickLocks && bgCloses && clickInLocks && staysWhileDragging && hidesAfterDelay && closeBtnCloses));
+
+            // multibande : clic simple sur un point = selection + panneau verrouille ; clic sur le fond = ferme ; glisser = pas de clic
+            re->setPage (5);
+            auto& mb = re->proMb(); auto& bp = *re->floatingPanel (5);
+            const auto n3 = mb.nodePosition (2);
+            mb.mouseDown (ev (mb, n3, 1, false)); mb.mouseUp (ev (mb, n3, 1, false));
+            const bool nodeOpens = mb.getSelected() == 2 && bp.isLocked();
+            const auto bg = mb.graphArea().getTopLeft() + juce::Point<float> (6.f, mb.graphArea().getHeight() - 30.f);
+            mb.mouseDown (ev (mb, bg, 1, false)); mb.mouseUp (ev (mb, bg, 1, false));
+            const bool bgClose = ! bp.isOpen();
+            const float f0 = p.apvts.getRawParameterValue ("pmbFreq3")->load();
+            mb.mouseDown (ev (mb, n3, 1, false));
+            mb.mouseDrag (ev (mb, n3 + juce::Point<float> (40.f, 0.f), 1, true));
+            mb.mouseUp (ev (mb, n3 + juce::Point<float> (40.f, 0.f), 1, true));
+            const bool dragMoves = p.apvts.getRawParameterValue ("pmbFreq3")->load() > f0 * 1.1f && ! bp.isOpen();
+            std::printf ("%-22s clic point=ouvre %s, clic fond=ferme %s, glisser=deplace sans ouvrir %s  %s\n", "Multibande : clics",
+                         nodeOpens ? "ok" : "NON", bgClose ? "ok" : "NON", dragMoves ? "ok" : "NON", check (nodeOpens && bgClose && dragMoves));
+
+            // limiteur : glisser la ligne de plafond change vraiment CEILING
+            re->setPage (3);
+            auto* lv = dynamic_cast<LimiterView*> (re->floatingTrigger (3));
+            setP (p, "limCeil", -1.f);
+            const auto yc = lv->yOf (-1.f);
+            const float x0 = lv->plotArea().getCentreX();
+            lv->mouseDown (ev (*lv, { x0, yc }, 1, false));
+            lv->mouseDrag (ev (*lv, { x0, lv->yOf (-4.f) }, 1, true));
+            lv->mouseUp (ev (*lv, { x0, lv->yOf (-4.f) }, 1, true));
+            const float ce = p.apvts.getRawParameterValue ("limCeil")->load();
+            std::printf ("%-22s ceiling %.2f dB (attendu -4)  %s\n", "Limiteur : ligne", ce, check (std::abs (ce + 4.f) < 0.15f));
+
+            // de-esser : un clic simple ne change plus le seuil
+            re->setPage (6);
+            auto* dv = re->floatingTrigger (6);
+            setP (p, "dsThr", -30.f);
+            dv->mouseDown (ev (*dv, { 20.f, 10.f }, 1, false)); dv->mouseUp (ev (*dv, { 20.f, 10.f }, 1, false));
+            const float th = p.apvts.getRawParameterValue ("dsThr")->load();
+            std::printf ("%-22s seuil %.1f dB apres un clic (attendu -30)  %s\n", "De-esser : clic", th, check (std::abs (th + 30.f) < 0.01f));
+        }
+
+        // --- 2.9 : chaque reglage des 4 pages reste accessible (un controle par parametre, dans un panneau ou visible)
+        {
+            std::map<juce::String, juce::Component*> byId;
+            std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+            {
+                if (c.getComponentID().isNotEmpty()) byId[c.getComponentID()] = &c;
+                for (auto* ch : c.getChildren()) walk (*ch);
+            };
+            walk (*ed);
+            int missing = 0;
+            for (auto* id : { "glueAmt", "glueThr", "glueMix", "glueRel", "glueMakeup", "glueRatio", "glueAtt", "glueHpf", "glueAuto", "glueOn",
+                              "dsThr", "dsRange", "dsFreq", "dsFreqHi", "dsLook", "dsLink", "dsMode", "dsBand", "dsOn", "dsAuto", "dsListen",
+                              "limGain", "limCeil", "limLook", "limAttack", "limRelease", "limLinkT", "limLinkR", "limSoft", "limStyle", "limChar", "dither",
+                              "limOn", "limTP", "limUnity", "mbMix", "mbAuto", "pmbThr3", "pmbRange3", "pmbRatio3", "pmbAtt3", "pmbRel3", "pmbKnee3", "pmbGain3",
+                              "pmbFreq3", "pmbWidth3", "pmbMode3", "pmbStereo3", "pmbSolo3", "pmbByp3" })
+                if (byId.count (id) == 0) { ++missing; std::printf ("  reglage sans controle : %s\n", id); }
+            std::printf ("%-22s %d manquant(s)  %s\n", "Reglages accessibles", missing, check (missing == 0));
+
+            // potard du panneau -> parametre -> undo / redo
+            auto* k = dynamic_cast<NeonKnob*> (byId["glueThr"]);
+            p.getStateInformation (*std::make_unique<juce::MemoryBlock>());
+            p.undo.beginNewTransaction();
+            const float before = p.apvts.getRawParameterValue ("glueThr")->load();
+            k->slider.setValue (-12.0, juce::sendNotificationSync);
+            p.getStateInformation (*std::make_unique<juce::MemoryBlock>());
+            const bool set = std::abs (p.apvts.getRawParameterValue ("glueThr")->load() + 12.f) < 0.01f;
+            p.undo.undo();
+            const bool und = std::abs (p.apvts.getRawParameterValue ("glueThr")->load() - before) < 0.01f;
+            p.undo.redo();
+            const bool red = std::abs (p.apvts.getRawParameterValue ("glueThr")->load() + 12.f) < 0.01f;
+            std::printf ("%-22s reglage %s, undo %s, redo %s  %s\n", "Potard panneau + undo", set ? "ok" : "NON", und ? "ok" : "NON", red ? "ok" : "NON", check (set && und && red));
+        }
+        ed->setSize (1240, 880);
+        std::printf ("%-22s %s\n", "Panneaux : dans la vue", check (allInside));
+        std::printf ("%-22s %s\n", "Panneaux : sans chevauchement", check (noOverlap));
+        std::printf ("%-22s %s\n", "Panneaux : tailles lisibles", check (readable));
+        std::printf ("Captures 2.9 : %s\n", dir.getFullPathName().toRawUTF8());
     }
 
     // --- Capture de l'interface
