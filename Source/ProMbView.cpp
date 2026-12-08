@@ -39,9 +39,8 @@ ProMbView::ProMbView (RavennProcessor& p)
     addChildComponent (bandPanel);
     bandPanel.attachTo (*this);
     bandPanel.setWhere (venom::FloatingPanel::Where::nearAnchor);
-    bandPanel.setMaxWidth (600);
+    bandPanel.setMaxWidth (440);
     bandPanel.onTriggerMouseDown = [] (const juce::MouseEvent&) { return true; };   // la vue decide (voir mouseUp)
-    bandPanel.hoverArea = [this] { return localAreaToGlobal (graph.toNearestInt()); };
     bandPanel.onNeedsRelayout = [this] { requestRelayout(); };
     // premiere bande active = selectionnee
     for (int b = 0; b < pmb::maxBands; ++b) if (get ("pmbOn", b) > 0.5f) { selected = b; break; }
@@ -167,16 +166,15 @@ void ProMbView::rebuild()
                                              juce::StringArray { "st", "mid", "side", "l", "r" });
     pills.add (new Pill (proc.apvts, "pmbSolo" + juce::String (selected + 1), "solo", bandColour (selected), tr ("N'écoute que cette bande.")));
     pills.add (new Pill (proc.apvts, "pmbByp" + juce::String (selected + 1), "bypass", bandColour (selected), tr ("Coupe l'action de cette bande.")));
-    // 2.9 : meme ordre qu avant (seuil, plage, ratio, attaque, release, knee, gain, freq, width), ranges par groupes
+    // 2.10 (facon Pro-MB) : en-tete = solo, bypass, supprimer + le mode ; menu = threshold, ratio, attack,
+    // release, range ; page avancee = stereo, knee, gain, freq, width (freq et width se reglent aussi sur le spectre)
     constexpr int kw = 58, kh = 72;
+    using Pg = venom::FloatingPanel::Page;
     auto k = [&] (int i) { return venom::FloatingPanel::Item { knobs[i], kw, kh }; };
-    bandPanel.addGroup (juce::String::fromUTF8 ("fréquence"), { k (7), k (8) });
-    bandPanel.addGroup ("dynamique", { k (0), k (1), k (2) });
-    bandPanel.addGroup ("temps", { k (3), k (4) });
-    bandPanel.addGroup ("forme", { k (5), k (6) });
-    bandPanel.addGroup ("mode", { { mode.get(), 236, 26 } });
-    bandPanel.addGroup (juce::String::fromUTF8 ("stéréo"), { { stereoSeg.get(), 190, 26 } });
-    bandPanel.addGroup ("actions", { { pills[0], 56, 26 }, { pills[1], 64, 26 }, { &removeBtn, 84, 26 } });
+    bandPanel.setHeaderBand ({ { mode.get(), 220, 24 }, { pills[0], 46, 24 }, { pills[1], 58, 24 }, { &removeBtn, 74, 24 } });
+    bandPanel.addGroup ("dynamique", { k (0), k (2), k (3), k (4), k (1) });
+    bandPanel.addGroup (juce::String::fromUTF8 ("stéréo"), { { stereoSeg.get(), 190, 26 } }, Pg::advanced);
+    bandPanel.addGroup (juce::String::fromUTF8 ("forme et fréquence"), { k (5), k (6), k (7), k (8) }, Pg::advanced);
     bandPanel.setTitle (bandTitle());
     // les nouveaux controles ne doivent pas prendre le clavier (barre d espace = lecture du DAW)
     std::function<void (juce::Component&)> noFocus = [&] (juce::Component& c)
@@ -224,15 +222,24 @@ void ProMbView::layoutPanel()
     bandPanel.setScale (s);
     const auto node = nodePos (selected);
     const int nr = juce::roundToInt (16.f * s);
+    // le point choisi et sa poignee : jamais couverts
     bandPanel.setAnchor (juce::Rectangle<int> (juce::roundToInt (node.x) - nr, juce::roundToInt (node.y) - nr, nr * 2, juce::roundToInt (handlePos (selected).y - node.y) + nr * 2));
-    std::vector<juce::Rectangle<int>> others;
+    using A = venom::FloatingPanel::Avoid;
+    std::vector<A> av;
+    {   // la zone de la bande choisie, puis la ligne de reference (0 dB) et les autres points
+        const float f0 = get ("pmbFreq", selected), w = get ("pmbWidth", selected);
+        const int xl = juce::roundToInt (xOf (f0 / std::pow (2.f, w * 0.5f))), xr = juce::roundToInt (xOf (f0 * std::pow (2.f, w * 0.5f)));
+        av.push_back ({ juce::Rectangle<int> (xl, juce::roundToInt (graph.getY()), juce::jmax (2, xr - xl), juce::roundToInt (graph.getHeight())), 2 });
+        av.push_back ({ juce::Rectangle<int> (juce::roundToInt (graph.getX()), juce::roundToInt (yGain (0.f)) - 2, juce::roundToInt (graph.getWidth()), 4), 3 });
+        av.push_back ({ juce::Rectangle<int> (juce::roundToInt (graph.getX()), juce::roundToInt (graph.getY()), juce::roundToInt (graph.getWidth()), juce::roundToInt (22.f * s)), 1 });   // aide en haut
+    }
     for (int b = 0; b < pmb::maxBands; ++b)
         if (b != selected && get ("pmbOn", b) > 0.5f)
         {
             const auto p = nodePos (b);
-            others.push_back (juce::Rectangle<int> (juce::roundToInt (p.x) - nr, juce::roundToInt (p.y) - nr, nr * 2, nr * 2));
+            av.push_back ({ juce::Rectangle<int> (juce::roundToInt (p.x) - nr, juce::roundToInt (p.y) - nr, nr * 2, nr * 2), 4 });
         }
-    bandPanel.setAvoid (others);
+    bandPanel.setAvoid (std::move (av));
     bandPanel.place (graph.toNearestInt());
 }
 

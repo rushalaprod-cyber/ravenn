@@ -97,6 +97,7 @@ namespace ui
         juce::StringArray bgHistory;  // 2.6 : images deja utilisees (comme des presets)
         struct Look { juce::String name; int style = 4; juce::Colour accent; bool cover = false; juce::String bgImage; };
         juce::Array<Look> looks;      // 2.6 : combinaisons enregistrees par l utilisateur
+        juce::StringArray advPages;   // 2.10 : menus laisses sur leur page "avance" (glue, ds, lim, mb)
     };
     inline Appearance appearance;
     juce::StringArray themeNames();
@@ -233,6 +234,25 @@ public:
 
 private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> att;
+};
+
+// 2.10 : pastille liee a un parametre "choice" : affiche le choix en cours + une fleche ;
+// un clic ouvre la liste (le choix en cours est coche). Meme parametre, meme undo qu un Segmented.
+class ChoicePill : public juce::Button
+{
+public:
+    ChoicePill (juce::AudioProcessorValueTreeState& s, const juce::String& id, juce::Colour c, const juce::String& tip);
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+    void clicked() override;
+    int getIndex() const noexcept { return index; }
+    juce::String currentText() const { return choices[index]; }
+    std::function<void (int)> onTestPick;   // tests : remplace le menu (choix direct)
+    void pick (int i) { if (attachment) attachment->setValueAsCompleteGesture ((float) i); }
+private:
+    juce::StringArray choices;
+    juce::Colour colour;
+    int index = 0;
+    std::unique_ptr<juce::ParameterAttachment> attachment;
 };
 
 // Liste deroulante liee a un parametre "choice"
@@ -474,10 +494,22 @@ public:
     void mouseUp (const juce::MouseEvent&) override { if (started) if (auto* pr = thr()) pr->endChangeGesture(); started = false; }
     void mouseDoubleClick (const juce::MouseEvent&) override
     { if (auto* pr = thr()) { pr->beginChangeGesture(); pr->setValueNotifyingHost (pr->getDefaultValue()); pr->endChangeGesture(); } }
+    /** 2.10 : position de la ligne de seuil (coordonnees locales). Elle lit le PARAMETRE threshold,
+        jamais une valeur calculee par le traitement : elle et l orbe du menu montrent toujours la meme valeur,
+        meme sans signal. (En auto live, le traitement ecrit lui-meme sa valeur dans ce parametre.) */
+    float thresholdY() const;
+    float thresholdDb() const { return proc.apvts.getRawParameterValue ("dsThr")->load(); }
 private:
-    void timerCallback() override { if (! proc.uiIdle()) repaint(); }   // 2.8 : rien a redessiner en silence
+    // 2.8 : rien a redessiner en silence ; 2.10 : sauf si le seuil (ou auto live) a change
+    void timerCallback() override
+    {
+        const float th = thresholdDb(), au = proc.apvts.getRawParameterValue ("dsAuto")->load();
+        const bool changed = th != shownThr || au != shownAuto;
+        shownThr = th; shownAuto = au;
+        if (changed || ! proc.uiIdle()) repaint();
+    }
     juce::RangedAudioParameter* thr() const { return proc.apvts.getParameter ("dsThr"); }
-    bool started = false; float startDb = 0.f;
+    bool started = false; float startDb = 0.f, shownThr = 1.f, shownAuto = -1.f;
     RavennProcessor& proc;
 };
 
@@ -831,6 +863,19 @@ public:
     {
         switch (pg) { case 3: return &limView; case 5: return &pmbView; case 6: return &dsView; case 8: return &glueMeter; default: return nullptr; }
     }
+    // 2.10 (tests) : pastille "reglages" d une page, caractere d auto limit, vue du de-esser, commandes a ne jamais couvrir
+    juce::TextButton* settingsButton (int pg) { switch (pg) { case 3: return &limSetBtn; case 6: return &dsSetBtn; case 8: return &glueSetBtn; default: return nullptr; } }
+    ChoicePill* limCharacter() { return limCharPill.get(); }
+    void testTimerTick() { timerCallback(); }
+    DeEsserView& deEsserView() { return dsView; }
+    LimiterView& limiterView() { return limView; }
+    std::vector<juce::Component*> essentialControls (int pg)
+    {
+        switch (pg) { case 3: return { &limGain, &limCeil, &limOn, &limTP, &autoLimitBtn, limCharPill.get(), &limSetBtn };
+                      case 6: return { &dsOn, &dsListen, &dsLearnBtn, &dsSetBtn };
+                      case 8: return { &glueAmtK, &glueMix, &glueSetBtn };
+                      default: return {}; }
+    }
     void showAppearance() { appearancePanel.refresh(); appearancePanel.setVisible (true); appearancePanel.toFront (false); }
     void closeOverlays() { appearancePanel.setVisible (false); stemDialog.setVisible (false); changes.setVisible (false); browser.setVisible (false); }
     void showTestOverlay (int which)  // 0 = stem dialog, 1 = changements (captures de test)
@@ -965,7 +1010,10 @@ private:
     // 2.9 : panneaux de reglages flottants (au survol du visualiseur, verrouilles au clic)
     venom::FloatingPanel gluePanel { "glue" }, dsPanel { "de-esser" }, limPanel { "limiteur" };
     void setupFloatingPanels();
-    juce::Rectangle<int> glueNoteArea;
+    // 2.10 : pastilles "reglages" (seule facon d ouvrir les menus glue, de-esser, limiteur) + caractere d auto limit
+    juce::TextButton glueSetBtn, dsSetBtn, limSetBtn;
+    std::unique_ptr<ChoicePill> limCharPill;
+    void rememberAdvanced (const juce::String& key, bool adv);
     void registerFloatingSkins (const std::function<juce::String (juce::Component&, int)>& idFor,
                                 const std::function<int (juce::Component&)>& flagsFor,
                                 const std::function<juce::String (int)>& tabName);

@@ -47,6 +47,17 @@ proposé à l'automation (2.8.2).
 
 **2.0** : design Nocturne Titanium (titane brossé texturé, panneaux obsidienne, potards à LED segmentées), WIDTH et WINGS avec vraie décorrélation (compatible mono), auto master revu (courbe cible par genre, -1 dBTP streaming, limiteur ≤ 5 dB), rack analogique 3 slots, TALON / WINGS.
 
+**2.10** : menus contextuels en 3 niveaux (même DSP, mêmes paramètres, même automation, même undo).
+Niveau 1 : le visualiseur et les commandes principales (glue + mix, gain + ceiling, on / listen / auto de-ess,
+true peak / auto limit + caractère). Niveau 2 : un mini-menu de 4 ou 5 réglages, ouvert seulement par la pastille
+« réglages » (glue, de-esser, limiteur) ou par un clic sur un point (multibande, avec mode, solo, bypass et
+supprimer en en-tête, façon Pro-MB). Rien ne s'ouvre au survol ; le menu reste ouvert jusqu'à la croix, la pastille,
+un clic sur le fond ou un changement de page. Niveau 3 : la page « avancé » du même menu (le choix est retenu).
+Chaque menu reste sous 25 % de son visualiseur (vérifié à 75, 100 et 150 %) et se place sans couvrir le point choisi,
+la ligne de seuil ou de plafond, ni les commandes principales. La ligne de seuil du de-esser affiche maintenant
+toujours la valeur du paramètre (avant : la valeur du traitement, figée quand aucun son ne passait).
+Les réglages inactifs (glue sans glue on) restent lisibles.
+
 **2.9** : réglages flottants façon VENOM sur GLUE, MULTIBAND, DE-ESSER et LIMITER : les champs coulissants
 deviennent des potards orbe rangés par groupes dans un panneau qui apparaît au survol du visualiseur
 (fondu + léger glissement, pas de zoom). Clic sur le visualiseur = panneau verrouillé (croix pour fermer,

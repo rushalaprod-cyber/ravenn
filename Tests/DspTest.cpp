@@ -1386,8 +1386,9 @@ int main()
         std::printf ("%-22s %s (intensity %.0f, talon %.0f)\n", "Ancien preset 2.1", check (std::abs (iv) < 0.01f && std::abs (mv - 40.f) < 0.01f), iv, mv);
     }
 
-    // --- 2.9 : panneaux flottants : captures par page (ferme, survol, verrouille, manipulation, 75 %, 150 %)
-    //     + controles : rien ne deborde du visualiseur, aucun controle ne se chevauche, tailles lisibles
+    // --- 2.10 : mini-menus contextuels (3 niveaux). Captures par page (ferme, menu, avance, 75 %, 150 %),
+    //     place et taille des menus (< 25 % du visualiseur, dans la vue, rien d essentiel couvert),
+    //     clics (ouverture a la selection seulement), ligne du de-esser = parametre, lisibilite des reglages inactifs
     {
         RavennProcessor p;
         setP (p, "glueAmt", 60); setP (p, "limGain", 4); setP (p, "dsOn", 1);
@@ -1396,7 +1397,7 @@ int main()
         run (p, 48000.0, 512, 0.8f, 6.0);
         std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
         auto* re = dynamic_cast<RavennEditor*> (ed.get());
-        const juce::File dir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("captures-2.9");
+        const juce::File dir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("captures-2.10");
         dir.createDirectory();
         auto snap = [&] (const juce::String& name)
         {
@@ -1404,23 +1405,42 @@ int main()
             auto f = dir.getChildFile (name + ".png"); f.deleteFile();
             juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os);
         };
-        auto settle = [&] { for (auto [pg2, n2] : { std::pair<int, const char*> { 8, "" }, { 5, "" }, { 6, "" }, { 3, "" } }) { juce::ignoreUnused (n2); re->floatingPanel (pg2)->finishAnimation(); } };
-        bool allInside = true, noOverlap = true, readable = true;
-        auto checkPanel = [&] (int pg, const char* name)
+        auto settle = [&] { for (int pg2 : { 8, 5, 6, 3 }) re->floatingPanel (pg2)->finishAnimation(); };
+        bool allInside = true, noOverlap = true, readable = true, under25 = true, essentialsFree = true;
+        double worstRatio = 0.0; juce::String worstName;
+        // zone du visualiseur (coordonnees du parent du menu)
+        auto viewArea = [&] (int pg) -> juce::Rectangle<int>
         {
-            auto* pn = re->floatingPanel (pg); auto* tr = re->floatingTrigger (pg);
-            const auto pb = pn->getBoundsInParent(), tb = pg == 5 ? tr->getLocalBounds() : tr->getBounds();
-            if (! tb.contains (pb)) { allInside = false; std::printf ("  %s : panneau hors du visualiseur\n", name); }
+            auto* tr = re->floatingTrigger (pg);
+            return pg == 5 ? re->proMb().graphArea().toNearestInt() : tr->getBounds();
+        };
+        auto checkPanel = [&] (int pg, const juce::String& name)
+        {
+            auto* pn = re->floatingPanel (pg);
+            const auto pb = pn->getBoundsInParent(), vb = viewArea (pg);
+            if (! vb.contains (pb)) { allInside = false; std::printf ("  %s : menu hors du visualiseur\n", name.toRawUTF8()); }
+            const double ratio = (double) pb.getWidth() * pb.getHeight() / ((double) vb.getWidth() * vb.getHeight());
+            if (ratio > worstRatio) { worstRatio = ratio; worstName = name; }
+            if (ratio >= 0.25) { under25 = false; std::printf ("  %s : menu = %.1f %% du visualiseur\n", name.toRawUTF8(), ratio * 100.0); }
             std::vector<juce::Rectangle<int>> rs;
             for (auto* c : pn->getChildren())
                 if (c->isVisible() && c != &pn->closeBtn)
                 {
                     const auto b = c->getBounds();
-                    if (! pn->getLocalBounds().contains (b)) { allInside = false; std::printf ("  %s : %s deborde du panneau\n", name, c->getName().toRawUTF8()); }
-                    for (auto& o : rs) if (o.intersects (b)) { noOverlap = false; std::printf ("  %s : chevauchement (%s)\n", name, c->getName().toRawUTF8()); }
-                    if (b.getHeight() < 18 || b.getWidth() < 30) { readable = false; std::printf ("  %s : %s trop petit (%dx%d)\n", name, c->getName().toRawUTF8(), b.getWidth(), b.getHeight()); }
+                    if (! pn->getLocalBounds().contains (b)) { allInside = false; std::printf ("  %s : %s deborde du menu\n", name.toRawUTF8(), c->getName().toRawUTF8()); }
+                    for (auto& o : rs) if (o.intersects (b)) { noOverlap = false; std::printf ("  %s : chevauchement (%s)\n", name.toRawUTF8(), c->getName().toRawUTF8()); }
+                    if (b.getHeight() < 18 || b.getWidth() < 30) { readable = false; std::printf ("  %s : %s trop petit (%dx%d)\n", name.toRawUTF8(), c->getName().toRawUTF8(), b.getWidth(), b.getHeight()); }
+                    if (dynamic_cast<NeonKnob*> (c) != nullptr && b.getWidth() < venom::FloatingPanel::minKnobPx)
+                    { readable = false; std::printf ("  %s : potard %s trop petit (%d px)\n", name.toRawUTF8(), c->getName().toRawUTF8(), b.getWidth()); }
                     rs.push_back (b);
                 }
+            // ce qui ne doit jamais etre couvert : commandes principales, ligne de seuil / plafond, point choisi
+            std::vector<std::pair<juce::Rectangle<int>, juce::String>> ess;
+            for (auto* c : re->essentialControls (pg)) if (c != nullptr && c->isVisible()) ess.push_back ({ c->getBounds(), c->getName() });
+            if (pg == 6) { auto& dv = re->deEsserView(); const int y = dv.getY() + juce::roundToInt (dv.thresholdY()); ess.push_back ({ { dv.getX(), y - 4, dv.getWidth(), 8 }, "ligne de seuil" }); }
+            if (pg == 3) { auto& lv = re->limiterView(); const int y = lv.getY() + juce::roundToInt (lv.yOf (p.apvts.getRawParameterValue ("limCeil")->load())); ess.push_back ({ { lv.getX(), y - 4, lv.getWidth(), 8 }, "ligne de plafond" }); }
+            if (pg == 5) { const auto n = re->proMb().nodePosition (re->proMb().getSelected()).toInt(); ess.push_back ({ juce::Rectangle<int> (n.x - 9, n.y - 9, 18, 18), "point choisi" }); }
+            for (auto& [r, n] : ess) if (pb.intersects (r)) { essentialsFree = false; std::printf ("  %s : le menu couvre %s\n", name.toRawUTF8(), n.toRawUTF8()); }
         };
         const std::pair<int, const char*> pages[] = { { 8, "glue" }, { 5, "multibande" }, { 6, "de-esser" }, { 3, "limiteur" } };
         for (const float scale : { 1.f, 0.75f, 1.5f })
@@ -1431,29 +1451,37 @@ int main()
             {
                 re->setPage (pg);
                 auto* pn = re->floatingPanel (pg);
+                pn->showAdvanced (false);
                 if (pg == 5) re->proMb().selectBand (1, false);
-                if (scale == 1.f) { snap (juce::String (name) + "-1-ferme"); }
-                pn->open (false); settle();
-                if (scale == 1.f) snap (juce::String (name) + "-2-survol");
-                pn->lock(); settle();
-                checkPanel (pg, (juce::String (name) + sz).toRawUTF8());
-                snap (juce::String (name) + (scale == 1.f ? "-3-verrouille" : sz));
-                if (scale == 1.f)
-                {   // manipulation : un reglage bouge pendant que le panneau est verrouille (le visualiseur suit)
-                    const char* id = pg == 8 ? "glueThr" : pg == 5 ? "pmbThr2" : pg == 6 ? "dsThr" : "limCeil";
-                    const float v = pg == 8 ? -18.f : pg == 5 ? -40.f : pg == 6 ? -45.f : -3.f;
-                    if (pg == 8) setP (p, "glueOn", 1);
-                    auto* prm = p.apvts.getParameter (id);
-                    prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->convertTo0to1 (v));
-                    run (p, 48000.0, 512, 0.8f, 1.0); settle();
-                    snap (juce::String (name) + "-4-manipulation");
-                    prm->endChangeGesture();
-                    if (pg == 8) setP (p, "glueOn", 0);
+                if (scale == 1.f) snap (juce::String (name) + "-1-ferme");
+                // plusieurs positions de ce qui ouvre le menu (bande choisie, seuil, plafond)
+                const int variants = pg == 5 ? 3 : pg == 6 || pg == 3 ? 3 : 1;
+                for (int v = 0; v < variants; ++v)
+                {
+                    if (pg == 5) re->proMb().selectBand (v, false);
+                    if (pg == 6) setP (p, "dsThr", v == 0 ? -10.f : v == 1 ? -30.f : -52.f);
+                    if (pg == 3) setP (p, "limCeil", v == 0 ? -0.3f : v == 1 ? -6.f : -11.f);
+                    re->resized();
+                    for (bool adv : { false, true })
+                    {
+                        pn->open(); pn->showAdvanced (adv); re->resized(); settle();
+                        checkPanel (pg, juce::String (name) + sz + (adv ? " avance" : "") + " #" + juce::String (v));
+                        if (v == juce::jmin (1, variants - 1)) snap (juce::String (name) + (scale == 1.f ? (adv ? "-3-avance" : "-2-menu") : sz + (adv ? "-avance" : "")));
+                        pn->close();
+                    }
                 }
-                pn->close();
+                pn->showAdvanced (false);
             }
         }
-        // --- 2.9 : interactions (clics simules, comme a la souris ou au trackpad)
+        setP (p, "dsThr", -30.f); setP (p, "limCeil", -0.3f);
+        ed->setSize (1240, 880);
+        std::printf ("%-22s %s\n", "Menus : dans la vue", check (allInside));
+        std::printf ("%-22s %s\n", "Menus : sans chevauchement", check (noOverlap));
+        std::printf ("%-22s %s\n", "Menus : tailles lisibles", check (readable));
+        std::printf ("%-22s max %.1f %% (%s)  %s\n", "Menus : < 25 % de la vue", worstRatio * 100.0, worstName.toRawUTF8(), check (under25));
+        std::printf ("%-22s %s\n", "Menus : rien d essentiel couvert", check (essentialsFree));
+
+        // --- interactions (clics simules, comme a la souris ou au trackpad)
         {
             auto src = juce::Desktop::getInstance().getMainMouseSource();
             auto ev = [&] (juce::Component& c, juce::Point<float> pos, int clicks, bool dragged, juce::ModifierKeys mods = {})
@@ -1461,42 +1489,47 @@ int main()
                 const auto now = juce::Time::getCurrentTime();
                 return juce::MouseEvent (src, pos, mods, 0.f, 0.f, 0.f, 0.f, 0.f, &c, &c, now, pos, now, clicks, dragged);
             };
-            re->setPage (8);
-            auto& pn = *re->floatingPanel (8); auto& trg = *re->floatingTrigger (8);
-            const auto mid = trg.getLocalBounds().getCentre().toFloat();
-            pn.close();
-            pn.mouseDown (ev (trg, mid, 1, false)); pn.mouseUp (ev (trg, mid, 1, false));
-            const bool clickLocks = pn.isLocked();
-            pn.mouseDown (ev (trg, mid, 1, false)); pn.mouseUp (ev (trg, mid, 1, false));
-            juce::Thread::sleep (venom::FloatingPanel::clickCloseDelayMs + 40); pn.testTick();
-            const bool bgCloses = ! pn.isOpen();
-            // la souris reelle doit etre hors de la fenetre (machines de CI : on ne peut pas toujours la deplacer)
             juce::Desktop::setMousePosition ({ 1, 1 });
             ed->setTopLeftPosition (-20000, -20000);
-            pn.open (false);
-            auto* knob = pn.getChildComponent (1);
-            pn.mouseDown (ev (*knob, {}, 1, false));                         // manipulation dans le panneau
-            const bool clickInLocks = pn.isLocked();
-            juce::Thread::sleep (venom::FloatingPanel::hideDelayMs + 60); pn.testTick();
-            const bool staysWhileDragging = pn.isOpen();
-            pn.mouseUp (ev (*knob, {}, 1, false));
-            pn.close(); pn.open (false);
-            juce::Thread::sleep (venom::FloatingPanel::hideDelayMs + 60); pn.testTick();
-            const bool hidesAfterDelay = ! pn.isOpen();
-            pn.open (true);
-            if (pn.closeBtn.onClick) pn.closeBtn.onClick();
-            const bool closeBtnCloses = ! pn.isOpen();
-            ed->setTopLeftPosition (0, 0);
-            std::printf ("%-22s clic=verrouille %s, clic fond=ferme %s, clic panneau=verrouille %s, manip=reste %s, 300 ms=ferme %s, x=ferme %s  %s\n", "Panneau : etats",
-                         clickLocks ? "ok" : "NON", bgCloses ? "ok" : "NON", clickInLocks ? "ok" : "NON", staysWhileDragging ? "ok" : "NON", hidesAfterDelay ? "ok" : "NON",
-                         closeBtnCloses ? "ok" : "NON", check (clickLocks && bgCloses && clickInLocks && staysWhileDragging && hidesAfterDelay && closeBtnCloses));
+            bool allOk = true;
+            for (int pg : { 8, 6, 3 })
+            {
+                re->setPage (pg);
+                auto& pn = *re->floatingPanel (pg); auto& trg = *re->floatingTrigger (pg); auto& btn = *re->settingsButton (pg);
+                const auto mid = trg.getLocalBounds().getCentre().toFloat() + juce::Point<float> (0.f, pg == 6 ? -60.f : 0.f);
+                pn.close();
+                pn.mouseDown (ev (trg, mid, 1, false)); pn.mouseUp (ev (trg, mid, 1, false));
+                juce::Thread::sleep (venom::FloatingPanel::clickCloseDelayMs + 40); pn.testTick();
+                const bool bgNoOpen = ! pn.isOpen();
+                btn.onClick();
+                const bool btnOpens = pn.isOpen() && btn.getToggleState();
+                juce::Thread::sleep (600); pn.testTick();
+                const bool stays = pn.isOpen();
+                pn.mouseDown (ev (trg, mid, 1, false)); pn.mouseUp (ev (trg, mid, 1, false));
+                juce::Thread::sleep (venom::FloatingPanel::clickCloseDelayMs + 40); pn.testTick();
+                const bool bgCloses = ! pn.isOpen() && ! btn.getToggleState();
+                btn.onClick();
+                btn.onClick();
+                const bool btnCloses = ! pn.isOpen();
+                pn.open(); if (pn.closeBtn.onClick) pn.closeBtn.onClick();
+                const bool xCloses = ! pn.isOpen();
+                pn.open(); re->setPage (pg == 8 ? 6 : 8);
+                const bool pageCloses = ! pn.isOpen();
+                const bool ok = bgNoOpen && btnOpens && stays && bgCloses && btnCloses && xCloses && pageCloses;
+                allOk = allOk && ok;
+                std::printf ("  page %d : fond=n ouvre pas %s, reglages=ouvre %s, reste ouvert %s, fond=ferme %s, reglages=ferme %s, x=ferme %s, page=ferme %s\n", pg,
+                             bgNoOpen ? "ok" : "NON", btnOpens ? "ok" : "NON", stays ? "ok" : "NON", bgCloses ? "ok" : "NON", btnCloses ? "ok" : "NON", xCloses ? "ok" : "NON", pageCloses ? "ok" : "NON");
+            }
+            std::printf ("%-22s %s\n", "Menus : ouverture au clic", check (allOk));
 
-            // multibande : clic simple sur un point = selection + panneau verrouille ; clic sur le fond = ferme ; glisser = pas de clic
+            // multibande : clic sur un point = selection + menu ; clic sur le fond = ferme ; glisser = pas de menu ; reste ouvert
             re->setPage (5);
             auto& mb = re->proMb(); auto& bp = *re->floatingPanel (5);
             const auto n3 = mb.nodePosition (2);
             mb.mouseDown (ev (mb, n3, 1, false)); mb.mouseUp (ev (mb, n3, 1, false));
-            const bool nodeOpens = mb.getSelected() == 2 && bp.isLocked();
+            const bool nodeOpens = mb.getSelected() == 2 && bp.isOpen();
+            juce::Thread::sleep (600); bp.testTick();
+            const bool mbStays = bp.isOpen();
             const auto bg = mb.graphArea().getTopLeft() + juce::Point<float> (6.f, mb.graphArea().getHeight() - 30.f);
             mb.mouseDown (ev (mb, bg, 1, false)); mb.mouseUp (ev (mb, bg, 1, false));
             const bool bgClose = ! bp.isOpen();
@@ -1505,31 +1538,110 @@ int main()
             mb.mouseDrag (ev (mb, n3 + juce::Point<float> (40.f, 0.f), 1, true));
             mb.mouseUp (ev (mb, n3 + juce::Point<float> (40.f, 0.f), 1, true));
             const bool dragMoves = p.apvts.getRawParameterValue ("pmbFreq3")->load() > f0 * 1.1f && ! bp.isOpen();
-            std::printf ("%-22s clic point=ouvre %s, clic fond=ferme %s, glisser=deplace sans ouvrir %s  %s\n", "Multibande : clics",
-                         nodeOpens ? "ok" : "NON", bgClose ? "ok" : "NON", dragMoves ? "ok" : "NON", check (nodeOpens && bgClose && dragMoves));
+            std::printf ("%-22s clic point=ouvre %s, reste ouvert %s, clic fond=ferme %s, glisser=deplace sans ouvrir %s  %s\n", "Multibande : clics",
+                         nodeOpens ? "ok" : "NON", mbStays ? "ok" : "NON", bgClose ? "ok" : "NON", dragMoves ? "ok" : "NON", check (nodeOpens && mbStays && bgClose && dragMoves));
+            ed->setTopLeftPosition (0, 0);
 
-            // limiteur : glisser la ligne de plafond change vraiment CEILING
+            // limiteur : glisser la ligne de plafond change vraiment CEILING (et l orbe ceiling suit)
             re->setPage (3);
-            auto* lv = dynamic_cast<LimiterView*> (re->floatingTrigger (3));
+            auto& lv = re->limiterView();
             setP (p, "limCeil", -1.f);
-            const auto yc = lv->yOf (-1.f);
-            const float x0 = lv->plotArea().getCentreX();
-            lv->mouseDown (ev (*lv, { x0, yc }, 1, false));
-            lv->mouseDrag (ev (*lv, { x0, lv->yOf (-4.f) }, 1, true));
-            lv->mouseUp (ev (*lv, { x0, lv->yOf (-4.f) }, 1, true));
+            const auto yc = lv.yOf (-1.f);
+            const float x0 = lv.plotArea().getCentreX();
+            lv.mouseDown (ev (lv, { x0, yc }, 1, false));
+            lv.mouseDrag (ev (lv, { x0, lv.yOf (-4.f) }, 1, true));
+            lv.mouseUp (ev (lv, { x0, lv.yOf (-4.f) }, 1, true));
             const float ce = p.apvts.getRawParameterValue ("limCeil")->load();
             std::printf ("%-22s ceiling %.2f dB (attendu -4)  %s\n", "Limiteur : ligne", ce, check (std::abs (ce + 4.f) < 0.15f));
 
-            // de-esser : un clic simple ne change plus le seuil
+            // de-esser : un clic simple ne change pas le seuil
             re->setPage (6);
-            auto* dv = re->floatingTrigger (6);
+            auto& dv = re->deEsserView();
             setP (p, "dsThr", -30.f);
-            dv->mouseDown (ev (*dv, { 20.f, 10.f }, 1, false)); dv->mouseUp (ev (*dv, { 20.f, 10.f }, 1, false));
+            dv.mouseDown (ev (dv, { 20.f, 10.f }, 1, false)); dv.mouseUp (ev (dv, { 20.f, 10.f }, 1, false));
             const float th = p.apvts.getRawParameterValue ("dsThr")->load();
             std::printf ("%-22s seuil %.1f dB apres un clic (attendu -30)  %s\n", "De-esser : clic", th, check (std::abs (th + 30.f) < 0.01f));
         }
 
-        // --- 2.9 : chaque reglage des 4 pages reste accessible (un controle par parametre, dans un panneau ou visible)
+        // --- 2.10 : la ligne de seuil du de-esser = le parametre, meme sans aucun son (bug vu dans la video 2.9)
+        {
+            RavennProcessor p2;   // jamais lance : le traitement n a rien calcule (sa valeur interne reste a -30)
+            std::unique_ptr<juce::AudioProcessorEditor> ed2 (p2.createEditor());
+            auto* re2 = dynamic_cast<RavennEditor*> (ed2.get());
+            re2->setPage (6);
+            bool ok = true;
+            for (float v : { -36.7f, -12.f, -55.f })
+            {
+                setP (p2, "dsThr", v);
+                auto& dv = re2->deEsserView();
+                const auto pa = dv.getLocalBounds().toFloat().reduced (4.f);
+                const float yExp = pa.getY() + pa.getHeight() * (-v / 60.f);
+                std::map<juce::String, juce::Component*> byId;
+                std::function<void (juce::Component&)> walk = [&] (juce::Component& c) { if (c.getComponentID().isNotEmpty()) byId[c.getComponentID()] = &c; for (auto* ch : c.getChildren()) walk (*ch); };
+                walk (*ed2);
+                auto* knob = dynamic_cast<NeonKnob*> (byId["dsThr"]);
+                const double kv = knob != nullptr ? knob->slider.getValue() : 999.0;
+                const bool lineOk = std::abs (dv.thresholdY() - yExp) < 0.5f && std::abs (dv.thresholdDb() - v) < 0.01f;
+                const bool knobOk = std::abs (kv - v) < 0.01;
+                std::printf ("  seuil %.1f dB : ligne %.1f dB (y %.1f, attendu %.1f), orbe %.1f dB, valeur du traitement %.1f dB\n", v, dv.thresholdDb(), dv.thresholdY(), yExp, kv, p2.dsThrNow.load());
+                ok = ok && lineOk && knobOk;
+            }
+            std::printf ("%-22s %s\n", "De-esser : ligne = orbe", check (ok));
+        }
+
+        // --- 2.10 : page avancee : remplace la page principale, garde les reglages, le menu reste sous 25 %
+        {
+            re->setPage (6);
+            auto& pn = *re->floatingPanel (6);
+            std::map<juce::String, juce::Component*> byId;
+            std::function<void (juce::Component&)> walk = [&] (juce::Component& c) { if (c.getComponentID().isNotEmpty()) byId[c.getComponentID()] = &c; for (auto* ch : c.getChildren()) walk (*ch); };
+            walk (*ed);
+            pn.open(); pn.showAdvanced (false); re->resized();
+            const bool mainShown = byId["dsThr"]->isVisible() && ! byId["dsMode"]->isVisible();
+            pn.showAdvanced (true); re->resized();
+            const bool advShown = ! byId["dsThr"]->isVisible() && byId["dsMode"]->isVisible() && byId["dsLook"]->isVisible() && byId["dsAuto"]->isVisible();
+            pn.showAdvanced (false); pn.close();
+            std::printf ("%-22s principal %s, avance %s  %s\n", "Menu : page avancee", mainShown ? "ok" : "NON", advShown ? "ok" : "NON", check (mainShown && advShown));
+        }
+
+        // --- 2.10 : caractere d auto limit : la pastille montre le choix en cours, meme parametre, undo
+        {
+            auto* cp = re->limCharacter();
+            auto* prm = dynamic_cast<juce::AudioParameterChoice*> (p.apvts.getParameter ("limChar"));
+            p.undo.beginNewTransaction();
+            const int before = prm->getIndex();
+            const int target = (before + 2) % prm->choices.size();
+            cp->pick (target);
+            p.getStateInformation (*std::make_unique<juce::MemoryBlock>());
+            const bool set = prm->getIndex() == target && cp->getIndex() == target && cp->currentText() == prm->choices[target];
+            p.undo.undo();
+            const bool und = prm->getIndex() == before;
+            std::printf ("%-22s choix %s (affiche \"%s\"), undo %s  %s\n", "Auto limit : caractere", set ? "ok" : "NON", cp->currentText().toRawUTF8(), und ? "ok" : "NON", check (set && und));
+        }
+
+        // --- 2.10 : reglages inactifs du glue (sans glue on) : lisibles
+        {
+            re->setPage (8);
+            setP (p, "glueOn", 0);
+            for (int i = 0; i < 3; ++i) re->testTimerTick();
+            std::map<juce::String, juce::Component*> byId;
+            std::function<void (juce::Component&)> walk = [&] (juce::Component& c) { if (c.getComponentID().isNotEmpty()) byId[c.getComponentID()] = &c; for (auto* ch : c.getChildren()) walk (*ch); };
+            walk (*ed);
+            bool ok = true;
+            for (auto* id : { "glueThr", "glueMakeup", "glueAuto" })
+            {
+                auto* c = byId[id];
+                std::printf ("  %s : actif %s, opacite %.2f\n", id, c->isEnabled() ? "oui" : "non", c->getAlpha());
+                ok = ok && ! c->isEnabled() && c->getAlpha() >= 0.7f;
+            }
+            auto& pn = *re->floatingPanel (8);
+            pn.open(); pn.showAdvanced (true); re->resized(); settle();
+            snap ("glue-5-avance-inactif");
+            pn.showAdvanced (false); pn.close();
+            std::printf ("%-22s %s\n", "Glue : inactifs lisibles", check (ok));
+        }
+
+        // --- chaque reglage des 4 pages reste accessible (un controle par parametre, dans un menu ou visible)
         {
             std::map<juce::String, juce::Component*> byId;
             std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
@@ -1547,7 +1659,7 @@ int main()
                 if (byId.count (id) == 0) { ++missing; std::printf ("  reglage sans controle : %s\n", id); }
             std::printf ("%-22s %d manquant(s)  %s\n", "Reglages accessibles", missing, check (missing == 0));
 
-            // potard du panneau -> parametre -> undo / redo
+            // potard du menu -> parametre -> undo / redo
             auto* k = dynamic_cast<NeonKnob*> (byId["glueThr"]);
             p.getStateInformation (*std::make_unique<juce::MemoryBlock>());
             p.undo.beginNewTransaction();
@@ -1559,13 +1671,9 @@ int main()
             const bool und = std::abs (p.apvts.getRawParameterValue ("glueThr")->load() - before) < 0.01f;
             p.undo.redo();
             const bool red = std::abs (p.apvts.getRawParameterValue ("glueThr")->load() + 12.f) < 0.01f;
-            std::printf ("%-22s reglage %s, undo %s, redo %s  %s\n", "Potard panneau + undo", set ? "ok" : "NON", und ? "ok" : "NON", red ? "ok" : "NON", check (set && und && red));
+            std::printf ("%-22s reglage %s, undo %s, redo %s  %s\n", "Potard menu + undo", set ? "ok" : "NON", und ? "ok" : "NON", red ? "ok" : "NON", check (set && und && red));
         }
-        ed->setSize (1240, 880);
-        std::printf ("%-22s %s\n", "Panneaux : dans la vue", check (allInside));
-        std::printf ("%-22s %s\n", "Panneaux : sans chevauchement", check (noOverlap));
-        std::printf ("%-22s %s\n", "Panneaux : tailles lisibles", check (readable));
-        std::printf ("Captures 2.9 : %s\n", dir.getFullPathName().toRawUTF8());
+        std::printf ("Captures 2.10 : %s\n", dir.getFullPathName().toRawUTF8());
     }
 
     // --- Capture de l'interface

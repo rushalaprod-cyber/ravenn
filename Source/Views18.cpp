@@ -228,6 +228,8 @@ namespace ui
             appearance.bgImage = x->getStringAttribute ("bg");
             appearance.bgHistory = juce::StringArray::fromTokens (x->getStringAttribute ("bgHistory"), "|", "");
             appearance.bgHistory.removeEmptyStrings();
+            appearance.advPages = juce::StringArray::fromTokens (x->getStringAttribute ("adv"), ",", "");
+            appearance.advPages.removeEmptyStrings();
             appearance.looks.clear();
             for (auto* l : x->getChildWithTagNameIterator ("LOOK"))
                 appearance.looks.add ({ l->getStringAttribute ("name"), l->getIntAttribute ("style", 4),
@@ -261,6 +263,7 @@ namespace ui
         x.setAttribute ("scale", appearance.scale);
         x.setAttribute ("bg", appearance.bgImage);
         x.setAttribute ("bgHistory", appearance.bgHistory.joinIntoString ("|"));
+        x.setAttribute ("adv", appearance.advPages.joinIntoString (","));
         for (auto& l : appearance.looks)
         {
             auto* e = x.createNewChildElement ("LOOK");

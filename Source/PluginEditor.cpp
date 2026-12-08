@@ -252,7 +252,7 @@ void RavennLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b
     auto r = b.getLocalBounds().toFloat().reduced (3.f);
     const float rad = jmin (4.f, r.getHeight() * 0.2f);
     const auto accent = b.findColour (TextButton::buttonOnColourId);
-    const float alpha = b.isEnabled() ? 1.f : 0.35f;
+    const float alpha = b.isEnabled() ? 1.f : (ui::venom() ? 0.6f : 0.35f);   // 2.10 : un bouton inactif reste lisible
 
     if (ui::venom())
     {
@@ -388,7 +388,7 @@ void RavennLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, 
         auto c = tab ? (b.getToggleState() ? ui::text : ui::dim)
                      : (b.getToggleState() ? (b.findColour (TextButton::buttonOnColourId).getPerceivedBrightness() > 0.45f ? Colours::black : Colours::white)
                                            : ui::text.withAlpha (0.85f));
-        g.setColour (c.withMultipliedAlpha (b.isEnabled() ? 1.f : 0.4f));
+        g.setColour (c.withMultipliedAlpha (b.isEnabled() ? 1.f : 0.75f));   // 2.10 : inactif = atténué mais lisible (avant 0.4)
         const float h = (float) b.getHeight();
         auto f = ui::font (jlimit (8.f, 16.f, h * (tab ? 0.42f : 0.38f)), false, 0.02f);
         const auto text = ui::lower (b.getButtonText());
@@ -594,6 +594,59 @@ Pill::Pill (juce::AudioProcessorValueTreeState& s, const juce::String& id, const
     button.setTooltip (tip);
     addAndMakeVisible (button);
     att = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (s, id, button);
+}
+
+//==============================================================================
+// 2.10 : pastille de choix (caractere d auto limit) : le choix en cours est toujours ecrit dessus
+ChoicePill::ChoicePill (juce::AudioProcessorValueTreeState& s, const juce::String& id, juce::Colour c, const juce::String& tip)
+    : juce::Button (id), colour (c)
+{
+    auto* prm = dynamic_cast<juce::AudioParameterChoice*> (s.getParameter (id));
+    jassert (prm != nullptr);
+    setComponentID (id);
+    if (prm != nullptr) { setName (prm->getName (40)); choices = prm->choices; getProperties().set ("title", prm->getName (40)); }
+    setTooltip (tip);
+    setWantsKeyboardFocus (false);
+    setMouseClickGrabsKeyboardFocus (false);
+    if (prm != nullptr)
+    {
+        attachment = std::make_unique<juce::ParameterAttachment> (*prm, [this] (float v)
+        {
+            index = juce::jlimit (0, juce::jmax (0, choices.size() - 1), juce::roundToInt (v));
+            repaint();
+        });
+        attachment->sendInitialUpdate();
+    }
+}
+
+void ChoicePill::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    using namespace juce;
+    getLookAndFeel().drawButtonBackground (g, *this, colour, over, down);
+    auto r = getLocalBounds().toFloat().reduced (3.f);
+    const float h = r.getHeight();
+    // fleche dessinee (pas de glyphe : toujours visible quelle que soit la police)
+    const float aw = jmax (6.f, h * 0.34f);
+    auto ar = r.removeFromRight (aw + h * 0.45f).withTrimmedRight (h * 0.35f);
+    Path tri;
+    const float cx = ar.getCentreX(), cy = ar.getCentreY();
+    tri.addTriangle (cx - aw * 0.5f, cy - aw * 0.28f, cx + aw * 0.5f, cy - aw * 0.28f, cx, cy + aw * 0.36f);
+    g.setColour (colour.withMultipliedAlpha (isEnabled() ? 1.f : 0.75f));
+    g.fillPath (tri);
+    // le choix en cours, dans la couleur de l accent : on voit tout de suite lequel est actif
+    g.setFont (ui::font (jlimit (9.f, 16.f, h * 0.5f), true, 0.02f));
+    g.drawFittedText (ui::lower (choices[index]), r.withTrimmedLeft (h * 0.4f).toNearestInt(), Justification::centred, 1, 0.8f);
+}
+
+void ChoicePill::clicked()
+{
+    if (onTestPick) { onTestPick (index); return; }
+    juce::PopupMenu m;
+    m.addSectionHeader (juce::String::fromUTF8 ("caractère d'auto limit"));
+    for (int i = 0; i < choices.size(); ++i) m.addItem (i + 1, ui::lower (choices[i]), true, i == index);
+    juce::Component::SafePointer<ChoicePill> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMinimumWidth (getWidth()),
+                     [safe] (int r) { if (safe != nullptr && r > 0) safe->pick (r - 1); });
 }
 
 //==============================================================================
@@ -2018,6 +2071,12 @@ void FreqRangeView::paint (juce::Graphics& g)
     }
 }
 
+float DeEsserView::thresholdY() const
+{
+    const auto p = getLocalBounds().toFloat().reduced (4.f);
+    return p.getY() + p.getHeight() * juce::jlimit (0.f, 1.f, -thresholdDb() / 60.f);
+}
+
 void DeEsserView::paint (juce::Graphics& g)
 {
     using namespace juce;
@@ -2047,11 +2106,14 @@ void DeEsserView::paint (juce::Graphics& g)
     g.fillPath (lvl);
     g.setColour (ui::red.withAlpha (0.75f));
     g.fillPath (gr);
-    const float th = proc.dsThrNow.load();
+    // 2.10 : la ligne lit le parametre (et non plus la valeur du traitement, figee quand aucun son ne passe)
+    const float th = thresholdDb();
+    const bool autoLive = proc.apvts.getRawParameterValue ("dsAuto")->load() > 0.5f;
     g.setColour (ui::amber);
     g.drawHorizontalLine ((int) yOf (th), p.getX(), p.getRight());
-    g.setFont (ui::font (9.f, true));
-    g.drawText (ui::vt ("THRESHOLD ") + String (th, 1) + " dB", Rectangle<float> (p.getRight() - 140.f, yOf (th) - 12.f, 136.f, 11.f), Justification::centredRight);
+    g.setFont (ui::font (10.f, true));
+    g.drawText (ui::vt ("THRESHOLD ") + (autoLive ? String ("(auto) ") : String()) + String (th, 1) + " dB",
+                Rectangle<float> (p.getRight() - 170.f, yOf (th) - 13.f, 166.f, 12.f), Justification::centredRight);
     g.setColour (ui::text.withAlpha (0.85f));
     const float fr = proc.dsFreqNow.load();
     g.drawText (ui::en ("SIFFLANTES") + "  " + String (fr / 1000.f, 1) + " kHz", p.removeFromTop (12.f), Justification::centredLeft);
@@ -3278,65 +3340,87 @@ venom::FloatingStyle RavennEditor::floatingStyle() const
 
 void RavennEditor::setupFloatingPanels()
 {
+    // 2.10 : trois niveaux. Le visualiseur et 1 a 3 commandes restent toujours visibles ; le mini-menu
+    // (4 ou 5 reglages) s ouvre avec la pastille "reglages" ; la page "avance" du meme menu contient le reste.
+    // Memes controles, memes parametres qu en 2.9 : seul l endroit ou ils apparaissent change.
     constexpr int kw = 58, kh = 72, rh = 26;
     using I = venom::FloatingPanel::Item;
+    using Pg = venom::FloatingPanel::Page;
     auto knob = [&] (juce::Component& c) { return I { &c, kw, kh, {} }; };
     auto row = [&] (juce::Component& c, int w, const char* caption = "") { return I { &c, w, rh, juce::String::fromUTF8 (caption) }; };
 
-    // GLUE : compression, dynamique, caractere, temps, sidechain, automatisation
+    // GLUE : glue et mix restent a cote de la vue ; menu = ratio, attaque, release ; avance = mode manuel + filtre
     glueAtt.setColumns (3);
-    gluePanel.addGroup ("compression", { knob (glueAmtK), knob (glueThr), knob (glueMix) });
-    gluePanel.addGroup ("dynamique", { row (glueRel, 220, "release"), knob (glueMakeup) });
-    gluePanel.addGroup (juce::String::fromUTF8 ("caractère"), { row (glueRatio, 236, "ratio") });
-    gluePanel.addGroup ("temps", { I { &glueAtt, 204, 2 * rh + 1, "attaque" } });
-    gluePanel.addGroup ("sidechain", { row (glueHpf, 220, "filtre du détecteur") });
-    gluePanel.addGroup ("automatisation", { row (glueAuto, 104) });
-    gluePanel.setWhere (venom::FloatingPanel::Where::bottom);
-    gluePanel.setMaxWidth (520);
+    gluePanel.addGroup ("ratio", { row (glueRatio, 236) });
+    gluePanel.addGroup ("attaque", { I { &glueAtt, 204, 2 * rh + 1, {} } });
+    gluePanel.addGroup ("release", { row (glueRel, 236) });
+    gluePanel.addGroup ("mode manuel", { row (glueOn, 92), knob (glueThr), knob (glueMakeup), row (glueAuto, 96) }, Pg::advanced);
+    gluePanel.addGroup (juce::String::fromUTF8 ("filtre du détecteur"), { row (glueHpf, 236) }, Pg::advanced);
+    gluePanel.setMaxWidth (470);
     gluePanel.attachTo (glueMeter);
 
-    // DE-ESSER : detection, frequences, temps, stereo, mode, bande, fonctions
+    // DE-ESSER : on, listen, auto de-ess et la ligne de seuil restent visibles ; menu = threshold, range, freq, freq high
     dsPanel.addGroup (juce::String::fromUTF8 ("détection"), { knob (dsThr), knob (dsRange) });
     dsPanel.addGroup (juce::String::fromUTF8 ("fréquences"), { knob (dsFreq), knob (dsFreqHi) });
-    dsPanel.addGroup ("temps", { knob (dsLook) });
-    dsPanel.addGroup (juce::String::fromUTF8 ("stéréo"), { knob (dsLink) });
-    dsPanel.addGroup ("mode", { row (dsMode, 130) });
-    dsPanel.addGroup ("bande", { row (dsBand, 100) });
-    dsPanel.addGroup ("fonctions", { row (dsAuto, 80), row (dsLearnBtn, 92), row (dsListen, 60) });
-    dsPanel.setWhere (venom::FloatingPanel::Where::autoVertical);
-    dsPanel.setMaxWidth (560);
+    dsPanel.addGroup ("mode et bande", { row (dsMode, 118), row (dsBand, 118) }, Pg::advanced, true);
+    dsPanel.addGroup ("temps", { knob (dsLook) }, Pg::advanced);
+    dsPanel.addGroup (juce::String::fromUTF8 ("stéréo"), { knob (dsLink) }, Pg::advanced);
+    dsPanel.addGroup ("suivi", { row (dsAuto, 84) }, Pg::advanced);
+    dsPanel.setMaxWidth (400);
     dsPanel.attachTo (dsView);
 
-    // LIMITEUR : niveau, temps, liaison, saturation, style, caractere, traitement, sortie, fonctions
-    limPanel.addGroup ("niveau", { knob (limGain), knob (limCeil) });
+    // LIMITEUR : gain et ceiling a cote de la vue (+ la ligne de plafond), auto limit + caractere dans l en-tete ;
+    // menu = style, lookahead, attack, release ; avance = liaison, soft clip, unity, dither
+    limCharPill = std::make_unique<ChoicePill> (proc.apvts, "limChar", ui::cyan,
+        tr ("Caractère voulu pour AUTO LIMIT : clean (transparent), punchy (le kick passe), warm (chaud), clip (agressif), loud (dense). Clique pour choisir ; le choix en cours est écrit sur la pastille."));
+    for (auto it = pageOf.begin(); it != pageOf.end(); ++it) if (it->first == &limCharSeg) it->second = -1;   // remplace par la pastille (meme parametre)
+    limCharSeg.setVisible (false);
+    place (*limCharPill, 3);
+    limPanel.addGroup ("style", { row (limStyle, 140) });
     limPanel.addGroup ("temps", { knob (limLook), knob (limAttack), knob (limRelease) });
-    limPanel.addGroup ("liaison", { knob (limLinkT), knob (limLinkR) });
-    limPanel.addGroup ("saturation", { knob (limSoft) });
-    limPanel.addGroup ("style", { row (limStyle, 170) });
-    limPanel.addGroup (juce::String::fromUTF8 ("caractère"), { row (limCharSeg, 264, "pour auto limit") });
-    limPanel.addGroup ("traitement", { row (autoLimitBtn, 96) });
-    limPanel.addGroup ("sortie", { row (dither, 230, "dither") });
-    limPanel.addGroup ("fonctions", { row (limTP, 92), row (limUnity, 84) });
-    limPanel.setWhere (venom::FloatingPanel::Where::bottom);
-    limPanel.setMaxWidth (600);
+    limPanel.addGroup ("liaison", { knob (limLinkT), knob (limLinkR) }, Pg::advanced);
+    limPanel.addGroup ("saturation", { knob (limSoft) }, Pg::advanced);
+    limPanel.addGroup (juce::String::fromUTF8 ("écoute et dither"), { row (limUnity, 84), row (dither, 160) }, Pg::advanced, true);
+    limPanel.setMaxWidth (410);
     limPanel.attachTo (limView);
 
-    const std::pair<venom::FloatingPanel*, const char*> all[] = { { &gluePanel, "p8.panel.glue" }, { &dsPanel, "p6.panel.deesser" }, { &limPanel, "p3.panel.limiter" } };
-    for (auto& [pn, id] : all)
+    struct P { venom::FloatingPanel* pn; juce::TextButton* btn; const char* hubId; const char* key; int page; };
+    const P all[] = { { &gluePanel, &glueSetBtn, "p8.panel.glue", "glue", 8 }, { &dsPanel, &dsSetBtn, "p6.panel.deesser", "ds", 6 },
+                      { &limPanel, &limSetBtn, "p3.panel.limiter", "lim", 3 } };
+    for (auto& pp : all)
     {
+        auto* pn = pp.pn; auto* btn = pp.btn;
         addChildComponent (*pn);
-        const juce::String hubId (id);
+        const juce::String hubId (pp.hubId), key (pp.key);
         pn->isSuppressed = [this, hubId] { return skin.isHidden (hubId); };
         pn->onNeedsRelayout = [this] { resized(); };
+        pn->showAdvanced (ui::appearance.advPages.contains (key));
+        pn->onAdvancedChanged = [this, key] (bool adv) { rememberAdvanced (key, adv); };
+        btn->setButtonText (juce::String::fromUTF8 ("réglages"));
+        btn->setComponentID ("settings." + key);
+        btn->setColour (juce::TextButton::buttonOnColourId, ui::violet);
+        btn->setTooltip (tr ("Ouvre ou ferme le menu de réglages. Il reste ouvert jusqu'à ce que tu le fermes."));
+        btn->onClick = [pn] { pn->toggle(); };
+        pn->onStateChange = [btn] (venom::FloatingPanel::State st) { btn->setToggleState (st != venom::FloatingPanel::State::closed, juce::dontSendNotification); };
+        place (*btn, pp.page);
     }
-    // multibande : le panneau de bande suit le point choisi ; ses controles changent a chaque selection
+    // multibande : le menu suit le point choisi ; ses controles changent a chaque selection
     pmbView.bandPanel.isSuppressed = [this] { return skin.isHidden ("p5.panel.band") || proc.apvts.getRawParameterValue ("pmbOn" + juce::String (pmbView.getSelected() + 1))->load() < 0.5f; };
+    pmbView.bandPanel.showAdvanced (ui::appearance.advPages.contains ("mb"));
+    pmbView.bandPanel.onAdvancedChanged = [this] (bool adv) { rememberAdvanced ("mb", adv); };
     pmbView.onRelayout = [this] { resized(); };
     pmbView.onControlsRebuilt = [this]
     {
         for (auto& [c, id] : pmbView.bandControls())
             skin.registerControl (*c, "p5." + id, {}, tabs.size() > 5 ? tabs[5]->getButtonText() : juce::String ("multiband"), (dynamic_cast<juce::Button*> (c) != nullptr || dynamic_cast<eco::Renamable*> (c) != nullptr) ? (int) eco::allFlags : (int) (eco::canMove | eco::canHide));
     };
+}
+
+void RavennEditor::rememberAdvanced (const juce::String& key, bool adv)
+{
+    auto& a = ui::appearance.advPages;
+    if (adv) a.addIfNotAlreadyThere (key); else a.removeString (key);
+    ui::saveAppearance();
 }
 
 void RavennEditor::registerFloatingSkins (const std::function<juce::String (juce::Component&, int)>& idFor,
@@ -3591,10 +3675,28 @@ void RavennEditor::importReference()
 
 void RavennEditor::timerCallback()
 {
-    {   // 2.9 : threshold, makeup et auto gain du glue n agissent qu avec GLUE ON : grises (et inactifs) sinon
+    {   // threshold, makeup et auto gain du glue n agissent qu avec GLUE ON : inactifs sinon, mais toujours lisibles
+        // (2.10 : le texte garde au moins 70 % d opacite, et une note dit pourquoi)
         const bool manual = proc.apvts.getRawParameterValue ("glueOn")->load() > 0.5f;
         for (auto* gc : std::initializer_list<juce::Component*> { &glueThr, &glueMakeup, &glueAuto })
-            if (gc->isEnabled() != manual) { gc->setEnabled (manual); gc->setAlpha (manual ? 1.f : 0.5f); if (page == 8) repaint (glueNoteArea); }
+            if (gc->isEnabled() != manual)
+            {
+                gc->setEnabled (manual);
+                gc->setAlpha (manual || gc == &glueAuto ? 1.f : 0.72f);
+                gluePanel.setGroupNote ("mode manuel", manual ? juce::String() : juce::String::fromUTF8 ("· actifs avec glue on"));
+            }
+    }
+    {   // 2.10 : si la ligne de seuil (de-esser) ou de plafond (limiteur) passe sous un menu ouvert
+        // (automation, orbe, glisser), le menu se replace des que la souris est relachee
+        const bool mouseDown = juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown();
+        const auto lineHits = [this] (venom::FloatingPanel& pn, juce::Component& view, float yLocal)
+        {
+            const int y = view.getY() + juce::roundToInt (yLocal);
+            return pn.isOpen() && pn.getBounds().intersects (juce::Rectangle<int> (view.getX(), y - 6, view.getWidth(), 12));
+        };
+        if (! mouseDown && ((page == 6 && lineHits (dsPanel, dsView, dsView.thresholdY()))
+                            || (page == 3 && lineHits (limPanel, limView, limView.yOf (proc.apvts.getRawParameterValue ("limCeil")->load())))))
+            resized();
     }
     {
         const int wm = (int) proc.apvts.getRawParameterValue ("widthMode")->load();
@@ -3942,7 +4044,7 @@ void RavennEditor::paint (juce::Graphics& g)
     }
     auto tag = [&] (Component& c, const String& t)
     {
-        if (! c.isVisible()) return;
+        if (! c.isVisible() || c.getParentComponent() != this) return;   // 2.10 : un controle range dans un menu a son propre titre
         auto r = c.getBounds().toFloat().translated (0, -14.f * s).withHeight (13.f * s);
         g.setColour (ui::dim);
         g.setFont (ui::font (9.f * s, true, 0.3f));
@@ -3968,12 +4070,6 @@ void RavennEditor::paint (juce::Graphics& g)
         g.setFont (ui::font (11.f * s));
         g.drawText ("clipper view : your track before (dark) and after ravenn (light). white = peaks shaved off. dashed line = 0 dBFS ceiling.",
                     cr, Justification::centredLeft);
-    }
-    if (page == 8 && proc.apvts.getRawParameterValue ("glueOn")->load() < 0.5f)
-    {   // 2.9 : on dit pourquoi threshold / makeup / auto gain sont grises
-        g.setFont (ui::font (11.f * s));
-        g.setColour (ui::dim);
-        g.drawText (juce::String::fromUTF8 ("glue on : active threshold, makeup et auto gain"), glueNoteArea, Justification::centredRight);
     }
     if (page == 6)
     {
@@ -4212,17 +4308,26 @@ void RavennEditor::resized()
     }
 
     // ================= PAGE 8 : GLUE
-    // 2.9 : le visualiseur prend toute la place ; les reglages flottent par-dessus (en bas) au survol
+    // 2.10 : niveau 1 = la vue de reduction + glue et mix (a gauche) ; la pastille "reglages" ouvre le menu
     area ("GLUE")       = R (12, Y, 976, H);
     {
         auto a = inner ("GLUE");
-        // etat ON / OFF (reglages manuels) toujours visible, dans l en-tete du panneau (a gauche du bouton reset)
         const auto ar = area ("GLUE");
-        glueOn.setBounds (ar.getRight() - px (142), ar.getY() + px (6), px (104), px (22));
-        glueNoteArea = { glueOn.getX() - px (440), glueOn.getY(), px (430), glueOn.getHeight() };
+        glueSetBtn.setBounds (ar.getRight() - px (142), ar.getY() + px (6), px (104), px (22));
+        glueOn.setBounds ({});   // (dans le menu, page avancee)
+        auto col = a.removeFromLeft (px (92));
+        a.removeFromLeft (px (8));
+        const int kh = jmin (px (120), col.getHeight() / 2);
+        glueAmtK.setBounds (col.removeFromTop (col.getHeight() / 2).withSizeKeepingCentre (px (84), kh));
+        glueMix.setBounds (col.withSizeKeepingCentre (px (84), kh));
         glueMeter.setBounds (a);
         gluePanel.setScale (s);
         gluePanel.setStyle (floatingStyle());
+        gluePanel.setAnchor (getLocalArea (this, glueSetBtn.getBounds()));
+        {   // textes du haut de la vue (reduction, quantite) : a garder lisibles
+            const auto mb = glueMeter.getBounds();
+            gluePanel.setAvoid (std::vector<venom::FloatingPanel::Avoid> { { mb.withHeight (px (40)), 3 }, { mb.withTrimmedTop (mb.getHeight() - px (24)), 1 } });
+        }
         gluePanel.place (glueMeter.getBounds());
     }
     // ================= PAGE 2 : SATURATION & CHARACTER
@@ -4300,36 +4405,68 @@ void RavennEditor::resized()
         specSpeed.setBounds (a.withSizeKeepingCentre (a.getWidth() / 2, a.getHeight()).reduced (px (6)));
     }
     {
-        // 2.9 : la vue de detection grandit ; reglages flottants en haut ou en bas selon la ligne de seuil
+        // 2.10 : niveau 1 = la vue de detection, la ligne de seuil, on / listen / auto de-ess ; "reglages" ouvre le menu
         auto a = inner ("DE-ESSER");
         a.removeFromBottom (px (8));
-        const auto ar = area ("DE-ESSER");   // etat ON / OFF toujours visible, dans l en-tete
+        const auto ar = area ("DE-ESSER");   // etat ON / OFF et commandes principales dans l en-tete
         dsOn.setBounds (ar.getRight() - px (142), ar.getY() + px (6), px (104), px (22));
+        {
+            int x = dsOn.getX() - px (6);
+            for (auto [c, w] : { std::pair<juce::Component*, int> { &dsSetBtn, 84 }, { &dsLearnBtn, 96 }, { &dsListen, 62 } })
+            {
+                x -= px ((float) w);
+                c->setBounds (x, dsOn.getY(), px ((float) w), dsOn.getHeight());
+                x -= px (4);
+            }
+        }
         dsInfoArea = a.removeFromBottom (px (22));
         a.removeFromBottom (px (4));
         dsView.setBounds (a);
-        {   // la ligne de seuil (et son texte) : le panneau evite de la couvrir
-            const auto vb = dsView.getBounds().toFloat().reduced (4.f);
-            const float th = proc.apvts.getRawParameterValue ("dsThr")->load();
-            const int yt = roundToInt (vb.getY() + vb.getHeight() * jlimit (0.f, 1.f, -th / 60.f));
-            dsPanel.setAnchor (Rectangle<int> (dsView.getX(), yt - px (14), dsView.getWidth(), px (22)));
-        }
         dsPanel.setScale (s);
         dsPanel.setStyle (floatingStyle());
+        dsPanel.setAnchor (dsSetBtn.getBounds());
+        {   // la ligne de seuil (et son texte), la frequence detectee : le menu ne les couvre jamais
+            const auto vb = dsView.getBounds();
+            const int yt = dsView.getY() + roundToInt (dsView.thresholdY());
+            dsPanel.setAvoid (std::vector<venom::FloatingPanel::Avoid> { { Rectangle<int> (vb.getX(), yt - px (16), vb.getWidth(), px (24)), 10 },
+                                                                         { vb.withHeight (px (18)), 2 } });
+        }
         dsPanel.place (dsView.getBounds());
     }
     // ================= PAGE 3 : LIMITER & OUTPUT
     area ("LIMITER") = R (12, Y, 640, H);
     area ("OUTPUT")  = R (664, Y, 324, H);
     {
-        // 2.9 : facon Pro-L 2 : grand affichage ; les reglages flottent en bas au survol
+        // 2.10 : niveau 1 = la vue, gain et ceiling (a gauche, + la ligne de plafond), limiter / true peak / auto limit + caractere
         auto a = inner ("LIMITER");
         a.removeFromBottom (px (22));   // aide
-        const auto ar = area ("LIMITER");   // etat ON / OFF toujours visible, dans l en-tete
+        const auto ar = area ("LIMITER");
         limOn.setBounds (ar.getRight() - px (142), ar.getY() + px (6), px (104), px (22));
+        {
+            int x = limOn.getX() - px (6);
+            for (auto [c, w] : { std::pair<juce::Component*, int> { &limSetBtn, 84 }, { limCharPill.get(), 78 }, { &autoLimitBtn, 82 }, { &limTP, 84 } })
+            {
+                if (c == nullptr) continue;
+                x -= px ((float) w);
+                c->setBounds (x, limOn.getY(), px ((float) w), limOn.getHeight());
+                x -= px (c == limCharPill.get() ? 0 : 4);   // auto limit et son caractere se touchent : une seule commande
+            }
+        }
+        auto col = a.removeFromLeft (px (84));
+        a.removeFromLeft (px (6));
+        const int kh = jmin (px (112), col.getHeight() / 2);
+        limGain.setBounds (col.removeFromTop (col.getHeight() / 2).withSizeKeepingCentre (px (78), kh));
+        limCeil.setBounds (col.withSizeKeepingCentre (px (78), kh));
         limView.setBounds (a);
         limPanel.setScale (s);
         limPanel.setStyle (floatingStyle());
+        limPanel.setAnchor (limSetBtn.getBounds());
+        {   // ligne de plafond et ligne d etat : jamais couvertes
+            const auto vb = limView.getBounds();
+            const int yc = vb.getY() + roundToInt (limView.yOf (proc.apvts.getRawParameterValue ("limCeil")->load()));
+            limPanel.setAvoid (std::vector<venom::FloatingPanel::Avoid> { { Rectangle<int> (vb.getX(), yc - px (14), vb.getWidth(), px (24)), 10 },
+                                                                          { vb.withHeight (px (22)), 5 } });
+        }
         limPanel.place (limView.getBounds());
     }
     {
